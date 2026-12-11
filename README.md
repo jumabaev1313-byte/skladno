@@ -1,7 +1,8 @@
 # Складно — складской учёт
 
-Next.js 16 + Prisma (SQLite) + Telegram-бот. Интерфейс: светлая панель с боковым меню,
-журналом движений и отчётами; вход по телефону и паролю (cookie с подписью, без next-auth).
+Next.js 16 + Prisma (локально SQLite, на Vercel — PostgreSQL/Neon) + Telegram-бот.
+Интерфейс: светлая панель с боковым меню, журналом движений и отчётами; вход по
+телефону и паролю (cookie с подписью, без next-auth).
 
 ## Запуск (PowerShell)
 ```
@@ -68,95 +69,93 @@ npm run bot
 - **Круглосуточно.** Разверните проект на сервере (ниже) — тогда сайт и бот живут
   без вашего компьютера.
 
-## Сервер (бесплатно, 24/7)
+## Vercel (бесплатно, 24/7)
 
-Для этого проекта нужен обычный Linux-сервер: Next.js, SQLite и бот с long polling.
-Бесплатные «serverless» площадки (Vercel, Render free) не подходят: там нет постоянного
-диска для SQLite и нельзя держать процесс бота.
+Сайт и Telegram-бот работают на Vercel без вашего компьютера. Отличия от локального
+запуска:
 
-Рабочий бесплатный вариант — **Oracle Cloud Always Free**: виртуальная машина
-ARM (в 2026 году лимит — 2 OCPU и 12 ГБ), бесплатно без ограничения срока. Нужна карта
-для проверки, деньги не списываются. Альтернативы: Google Cloud e2-micro (free tier,
-1 ГБ — сборка может не влезть без swap), любой VPS за $3–5.
+- база — облачный PostgreSQL (Neon), а не SQLite-файл;
+- бот принимает сообщения через вебхук, а не long polling;
+- утреннюю сводку запускает GitHub Actions (Vercel Cron на бесплатном плане умеет
+  срабатывать только раз в день).
 
-### 1. Создать машину
-- Oracle Cloud → Compute → Instances → Create: образ **Ubuntu 24.04**, shape
-  **Ampere A1 Flex** (2 OCPU / 12 ГБ), сохраните SSH-ключ, запомните публичный IP.
-- В Networking → VCN → Security List добавьте входящие правила: TCP **80** и **443**
-  с `0.0.0.0/0`.
+### Что уже настроено
 
-### 2. Открыть порты внутри Ubuntu
-Oracle-образы фильтруют порты своим iptables:
+- проект Vercel `skladno` связан с GitHub-репозиторием;
+- база Neon `skladno-db` подключена, переменные `DATABASE_URL` и
+  `DATABASE_URL_UNPOOLED` добавлены автоматически;
+- таблицы созданы, данные из локальной базы перенесены (компании, товары, заказы,
+  журнал движений, сотрудники).
+
+### Переменные окружения
+
+Vercel → Project → Settings → Environment Variables:
+
 ```
-sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
-sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
-sudo netfilter-persistent save
-```
-
-### 3. Установить Docker
-```
-sudo apt update && sudo apt install -y docker.io docker-compose-v2
-sudo usermod -aG docker $USER && newgrp docker
-```
-
-### 4. Загрузить проект (без node_modules)
-На своём компьютере (PowerShell):
-```
-tar --exclude=node_modules --exclude=.next --exclude=prisma/dev.db `
-    -czf skladno.tgz -C "E:\Рабочий стол" warehouse-demo
-scp skladno.tgz ubuntu@IP_СЕРВЕРА:~/
-ssh ubuntu@IP_СЕРВЕРА "mkdir -p ~/skladno && tar -xzf ~/skladno.tgz -C ~/skladno --strip-components=1"
+SESSION_SECRET=длинная случайная строка
+TELEGRAM_BOT_TOKEN=токен от BotFather
+TELEGRAM_WEBHOOK_SECRET=случайная строка
+CRON_SECRET=случайная строка
+NEXT_PUBLIC_BOT_URL=https://t.me/Skladkhojeli_bot
+APP_TIMEZONE=Asia/Tashkent
+TZ=Asia/Tashkent
 ```
 
-### 5. Настроить `.env` на сервере
-В `~/skladno/.env` должно быть:
-```
-DATABASE_URL="file:/data/prod.db"
-SESSION_SECRET="длинная случайная строка"
-TELEGRAM_BOT_TOKEN="токен от BotFather"
-NEXT_PUBLIC_BOT_URL="https://t.me/ваш_бот"
-TZ="Asia/Tashkent"
-APP_TIMEZONE="Asia/Tashkent"
-DOMAIN="sklad.130-61-10-20.sslip.io"
-ACME_EMAIL="ваша@почта"
-```
-`DOMAIN` — адрес сайта. Бесплатный вариант без покупки домена: `sslip.io`, где в
-поддомене записан IP сервера через дефисы (`130.61.10.20` → `130-61-10-20.sslip.io`).
-Свой домен тоже подойдёт: A-запись на IP сервера.
+`DATABASE_URL` и `DATABASE_URL_UNPOOLED` уже добавлены интеграцией Neon — не
+перезаписывайте их. После изменения переменных сделайте Redeploy
+(Deployments → ⋯ → Redeploy).
 
-### 6. Запуск
-```
-cd ~/skladno
-docker compose up -d --build
-docker compose ps
-```
-Сайт: `https://DOMAIN` (Caddy сам получит сертификат Let's Encrypt).
-Логи: `docker compose logs -f web bot`. Перезапуск: `docker compose restart`.
+### Первый деплой
 
-Демо-данные (по желанию, один раз):
 ```
-docker compose exec web npx tsx prisma/seed.ts
+npx vercel --prod
 ```
 
-### Что важно
-- База лежит в docker-томе `data` (`file:/data/prod.db`), переживает перезапуски и
-  обновления. Бэкап — готовый скрипт (хранит последние 14 архивов):
-  ```
-  sh ./deploy/backup.sh ./backups
-  ```
-  Чтобы бэкап делался сам, добавьте в `crontab -e` строку (каждый день в 03:00):
-  ```
-  0 3 * * * cd /home/ubuntu/skladno && sh ./deploy/backup.sh ./backups >> ./backups/backup.log 2>&1
-  ```
-  Восстановление: остановите `web` и `bot`, распакуйте архив обратно в том `data`,
-  затем запустите контейнеры снова.
-- Бот и сайт — один образ, но два процесса: обновление кода — `docker compose up -d --build`.
-- После первого входа смените демо-пароль и проверьте, что `SESSION_SECRET` не из примера.
-- Если Oracle пишет «Out of host capacity» — попробуйте другой Availability Domain
-  или повторите позже; это частая история на бесплатных ARM-машинах.
-- Oracle может забрать машину, которая 7 дней подряд простаивает по CPU, сети и памяти
-  (у бесплатных ARM это бывает). Для рабочего склада нагрузки обычно хватает; если боитесь
-  — раз в сутки открывайте сайт или повесьте простой cron с `curl`.
+или просто `git push` в `main` — Vercel соберёт проект сам.
+
+### Подключить бота (один раз)
+
+После деплоя откройте в браузере (подставьте адрес сайта и свой `CRON_SECRET`):
+
+```
+https://АДРЕС_САЙТА/api/telegram/setup?key=CRON_SECRET
+```
+
+Ответ `{"ok":true,...}` означает, что вебхук и меню команд установлены. Проверить
+можно там же: `https://АДРЕС_САЙТА/api/telegram`.
+
+### Утренняя сводка
+
+`.github/workflows/reports.yml` каждые 5 минут вызывает `/api/cron/reports`.
+В GitHub → Settings → Secrets and variables → Actions добавьте секрет `CRON_SECRET`
+с тем же значением, что в Vercel. Время рассылки задаётся в `/settings` каждой
+компании.
+
+### Обновление
+
+`git push` в `main` — Vercel пересоберёт сайт автоматически. Если менялась схема базы:
+
+```
+npm run db:neon
+```
+
+Для этого локально нужен файл `.env.neon` с `DATABASE_URL` и
+`DATABASE_URL_UNPOOLED` (он в `.gitignore` и в GitHub не попадает).
+
+### Перенести локальные данные заново
+
+```
+npm run db:migrate-neon
+```
+
+Команда берёт `prisma/dev.db` и заменяет данные в Neon. Демо-вход:
+`+998900000000` / `demo1234`.
+
+### Локальный запуск
+
+Остаётся прежним: SQLite, `npm run dev`, бот — `npm run bot`. Docker и Oracle-файлы
+в репозитории остались, но больше не используются.
+
 
 ## Тесты (защита от минуса)
 ```

@@ -1,0 +1,22 @@
+name: Утренняя сводка
+
+on:
+  schedule:
+    # Каждые 5 минут. Внутри проверяется время каждой компании,
+    # поэтому сводка уходит один раз в день в выбранный час.
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: morning-reports
+  cancel-in-progress: false
+
+jobs:
+  reports:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Вызвать /api/cron/reports
+        run: |
+          curl --fail --silent --show-error \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "https://skladno-jumabaev1313-2622.vercel.app/api/cron/reports"

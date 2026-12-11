@@ -6,9 +6,12 @@
     "dev": "next dev",
     "bot": "tsx --env-file=.env bot/index.ts",
     "bot:prod": "tsx bot/index.ts",
-    "build": "prisma generate && next build",
+    "build": "node scripts/prisma-generate.mjs && next build",
+    "postinstall": "node scripts/prisma-generate.mjs",
     "start": "next start",
     "db:push": "prisma db push",
+    "db:neon": "node scripts/db-push.mjs",
+    "db:migrate-neon": "node scripts/migrate-sqlite-to-neon.mjs",
     "seed": "tsx --env-file=.env prisma/seed.ts",
     "test": "vitest run"
   },
@@ -29,5 +32,8 @@
     "tsx": "^4.19.0",
     "typescript": "^5.0.0",
     "vitest": "^3.0.0"
+  },
+  "engines": {
+    "node": "22.x"
   }
 }

@@ -112,3 +112,10 @@ model TelegramLink {
   expiresAt DateTime
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
+
+// Состояние диалога бота. Нужно для Vercel: между запросами память не сохраняется.
+model TelegramState {
+  telegramId String   @id
+  data       String
+  updatedAt  DateTime @updatedAt
+}
