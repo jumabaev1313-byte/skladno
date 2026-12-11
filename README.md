@@ -81,11 +81,14 @@ npm run bot
 
 ### Что уже настроено
 
-- проект Vercel `skladno` связан с GitHub-репозиторием;
+- проект Vercel `skladno`, сайт: **https://skladno-jumabaev1313-2622.vercel.app**
+  (он же `https://skladno-lovat.vercel.app`);
 - база Neon `skladno-db` подключена, переменные `DATABASE_URL` и
   `DATABASE_URL_UNPOOLED` добавлены автоматически;
 - таблицы созданы, данные из локальной базы перенесены (компании, товары, заказы,
-  журнал движений, сотрудники).
+  журнал движений, сотрудники);
+- бот подключён к вебхуку, проверка: `https://skladno-jumabaev1313-2622.vercel.app/api/telegram`;
+- состояние базы: `https://skladno-jumabaev1313-2622.vercel.app/api/health`.
 
 ### Переменные окружения
 
@@ -111,7 +114,15 @@ TZ=Asia/Tashkent
 npx vercel --prod
 ```
 
-или просто `git push` в `main` — Vercel соберёт проект сам.
+### Автодеплой из GitHub
+
+Чтобы каждый `git push` в `main` собирался на Vercel сам, один раз подключите
+репозиторий: Vercel → проект `skladno` → Settings → Git → **Connect Git Repository**
+→ GitHub → выберите `jumabaev1313-byte/skladno`. Если репозитория нет в списке,
+разрешите Vercel доступ к нему на GitHub.
+
+После этого деплой идёт обычным `git push`, а `npx vercel --prod` остаётся запасным
+вариантом.
 
 ### Подключить бота (один раз)
 
@@ -133,7 +144,8 @@ https://АДРЕС_САЙТА/api/telegram/setup?key=CRON_SECRET
 
 ### Обновление
 
-`git push` в `main` — Vercel пересоберёт сайт автоматически. Если менялась схема базы:
+После подключения Git (см. выше) — `git push` в `main`, Vercel пересоберёт сайт сам.
+Без подключения Git используйте `npx vercel --prod`. Если менялась схема базы:
 
 ```
 npm run db:neon
