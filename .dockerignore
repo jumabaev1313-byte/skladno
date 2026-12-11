@@ -1,0 +1,13 @@
+node_modules
+.next
+.git
+.env
+.env.*
+!.env.example
+prisma/dev.db
+prisma/dev.db-journal
+prisma/*.db
+npm-debug.log*
+*.tgz
+backups
+deploy/backup.sh

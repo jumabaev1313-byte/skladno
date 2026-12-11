@@ -1,0 +1,138 @@
+import Link from "next/link";
+import { prisma } from "@/lib/db";
+import { need } from "@/lib/session";
+import { addOrderAction } from "@/app/actions";
+import { Flash, type SP } from "@/components/flash";
+import { Icon } from "@/components/icon";
+import { Badge, Empty, PageHead } from "@/components/ui";
+import { STATUS_LABEL, STATUS_TONE, fmtDate, ordersWord, str } from "@/lib/format";
+import { nextOrderNumber } from "@/lib/orders";
+
+export const dynamic = "force-dynamic";
+
+const TABS = [
+  { key: "active", label: "Активные" },
+  { key: "shipped", label: "Отгруженные" },
+  { key: "cancelled", label: "Отменённые" },
+];
+
+export default async function Page({ searchParams }: { searchParams: SP }) {
+  const u = await need();
+  const sp = await searchParams;
+  const tab = str(sp.tab) || "active";
+  const q = str(sp.q).trim().toLowerCase();
+
+  const [counts, orders] = await Promise.all([
+    prisma.order.groupBy({ by: ["status"], where: { companyId: u.companyId }, _count: true }),
+    prisma.order.findMany({
+      where: {
+        companyId: u.companyId,
+        ...(tab === "active" ? { status: { in: ["in_work", "ready"] } } : tab === "shipped" ? { status: "shipped" } : { status: "cancelled" }),
+      },
+      include: { _count: { select: { movements: true } } },
+      orderBy: { createdAt: "desc" },
+    }),
+  ]);
+
+  const c = (s: string) => counts.find((x) => x.status === s)?._count ?? 0;
+  const activeCount = c("in_work") + c("ready");
+  const tabCount: Record<string, number> = { active: activeCount, shipped: c("shipped"), cancelled: c("cancelled") };
+  const list = q ? orders.filter((o) => o.number.toLowerCase().includes(q) || o.clientName.toLowerCase().includes(q)) : orders;
+  const nextNumber = await nextOrderNumber(u.companyId);
+
+  return (
+    <>
+      <PageHead title="Заказы" subtitle="Следите за статусами заказов и расходом материалов на каждый из них.">
+        <a href="#new-order" className="btn btn-primary"><Icon name="plus" size={16} /> Новый заказ</a>
+      </PageHead>
+
+      <Flash sp={searchParams} />
+
+      <section className="card">
+        <div className="card-head" style={{ paddingBottom: 0, flexWrap: "wrap" }}>
+          <div className="tabs" style={{ flex: 1 }}>
+            {TABS.map((t) => (
+              <Link key={t.key} href={`/orders?tab=${t.key}`} className={`tab${tab === t.key ? " active" : ""}`}>
+                {t.label} <span className="count">{tabCount[t.key]}</span>
+              </Link>
+            ))}
+          </div>
+        </div>
+
+        <div className="card-head" style={{ paddingTop: 14, paddingBottom: 14 }}>
+          <form method="get" action="/orders" className="filters" style={{ flex: 1 }}>
+            <input type="hidden" name="tab" value={tab} />
+            <div className="search-box grow">
+              <Icon name="search" size={16} className="ico" />
+              <input className="input" name="q" defaultValue={q} placeholder="Поиск по номеру или клиенту" />
+            </div>
+            <button className="btn">Найти</button>
+            {q && <Link href={`/orders?tab=${tab}`} className="btn btn-ghost">Сбросить</Link>}
+          </form>
+        </div>
+
+        {list.length === 0 ? (
+          <Empty
+            title={tab === "active" ? "Активных заказов нет" : "Заказов нет"}
+            text={tab === "active" ? "Создайте заказ, чтобы привязывать к нему расход материалов." : "Заказы с этим статусом появятся здесь."}
+            icon="orders"
+            action={tab === "active" ? <a href="#new-order" className="btn btn-primary">Новый заказ</a> : undefined}
+          />
+        ) : (
+          <>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>№</th><th>Клиент</th><th>Дата приёма</th><th>Срок</th><th>Статус</th><th className="right">Материалы</th><th /></tr>
+                </thead>
+                <tbody>
+                  {list.map((o) => (
+                    <tr key={o.id} className="clickable">
+                      <td className="num strong">{o.number}</td>
+                      <td>{o.clientName}</td>
+                      <td className="muted num nowrap">{fmtDate(o.createdAt)}</td>
+                      <td className="muted num nowrap">{o.dueDate ? fmtDate(o.dueDate) : "—"}</td>
+                      <td><Badge tone={STATUS_TONE[o.status]}>{STATUS_LABEL[o.status] ?? o.status}</Badge></td>
+                      <td className="right num muted">{o._count.movements}</td>
+                      <td className="right"><Link href={`/orders/${o.id}`} className="btn btn-sm">Открыть</Link></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="card-body" style={{ paddingTop: 12, paddingBottom: 14 }}>
+              <span className="small muted">Показано {list.length} из {ordersWord(orders.length)}</span>
+            </div>
+          </>
+        )}
+      </section>
+
+      <details className="panel" id="new-order" style={{ marginTop: 16 }}>
+        <summary><Icon name="plus" size={16} /> <span className="chev">▶</span> Новый заказ</summary>
+        <div className="panel-body">
+          <form action={addOrderAction} className="form">
+            <div className="form-row three">
+              <div className="field">
+                <label>Номер заказа</label>
+                <input className="input" name="number" placeholder={nextNumber} defaultValue={nextNumber} />
+              </div>
+              <div className="field">
+                <label>Имя клиента *</label>
+                <input className="input" name="clientName" placeholder="Например, Акмал Рахимов" required />
+              </div>
+              <div className="field">
+                <label>Срок готовности</label>
+                <input className="input" name="dueDate" type="date" />
+              </div>
+            </div>
+            <div className="notice" style={{ maxWidth: 640 }}>
+              <Icon name="alert" size={16} className="ico" />
+              <div>Заказ сразу появится в списке выбора при расходе в боте. После отгрузки он исчезнет из выбора, но останется в отчётах.</div>
+            </div>
+            <div><button className="btn btn-primary">Создать заказ</button></div>
+          </form>
+        </div>
+      </details>
+    </>
+  );
+}

@@ -1,0 +1,344 @@
+"use server";
+import { redirect } from "next/navigation";
+import bcrypt from "bcryptjs";
+import { randomBytes } from "node:crypto";
+import { prisma } from "@/lib/db";
+import { setSession, clearSession, need } from "@/lib/session";
+import { addMovement, AppError } from "@/lib/movements";
+import { phoneKey, phoneVariants, normalizePhone } from "@/lib/phone";
+import { nextOrderNumber, orderNumberTaken } from "@/lib/orders";
+import { notifyLowStockAfterMove } from "@/lib/alerts";
+import { tooManyAttempts, registerFailedAttempt, clearAttempts } from "@/lib/ratelimit";
+
+const t = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+
+const safeBack = (value: string, fallback: string) =>
+  value.startsWith("/") && !value.startsWith("//") ? value : fallback;
+
+async function run(back: string, fn: () => Promise<unknown>, next?: string): Promise<never> {
+  let err = "";
+  try {
+    await fn();
+  } catch (e) {
+    if (e instanceof AppError) err = e.message;
+    else throw e;
+  }
+  redirect(err ? `${back}?e=${encodeURIComponent(err)}` : (next ?? `${back}?ok=1`));
+}
+
+const allow = (role: string, roles: string[]) => {
+  if (!roles.includes(role)) throw new AppError("Нет доступа к этому действию");
+};
+
+const asInt = (value: string, fallback: number) => {
+  const n = Number(value || fallback);
+  return Number.isSafeInteger(n) ? n : NaN;
+};
+
+export async function registerAction(f: FormData) {
+  return run("/register", async () => {
+    const company = t(f, "company"), name = t(f, "name"), phoneRaw = t(f, "phone"), pw = t(f, "password");
+    if (!company || !name || !phoneRaw || pw.length < 6)
+      throw new AppError("Заполните все поля. Пароль не короче 6 символов");
+    if (phoneKey(phoneRaw).length < 9) throw new AppError("Проверьте номер телефона");
+    const phone = normalizePhone(phoneRaw);
+    if (await prisma.user.findFirst({ where: { phone: { in: phoneVariants(phone) } } }))
+      throw new AppError("Этот телефон уже зарегистрирован");
+    const c = await prisma.company.create({
+      data: { name: company, users: { create: { name, phone, passwordHash: await bcrypt.hash(pw, 10), role: "owner" } } },
+      include: { users: true },
+    });
+    const u = c.users[0];
+    await setSession({ id: u.id, companyId: c.id, role: u.role, name: u.name });
+  }, "/");
+}
+
+export async function loginAction(f: FormData) {
+  const phoneRaw = t(f, "phone");
+  const key = phoneKey(phoneRaw);
+  if (tooManyAttempts(key)) {
+    redirect(`/login?e=${encodeURIComponent("Слишком много попыток. Попробуйте через 10 минут")}`);
+  }
+  return run("/login", async () => {
+    const user = await prisma.user.findFirst({ where: { phone: { in: phoneVariants(phoneRaw) } } });
+    const valid = user?.passwordHash ? await bcrypt.compare(t(f, "password"), user.passwordHash) : false;
+    if (!user || !valid) {
+      registerFailedAttempt(key);
+      throw new AppError("Неверный телефон или пароль");
+    }
+    clearAttempts(key);
+    await setSession({ id: user.id, companyId: user.companyId, role: user.role, name: user.name });
+  }, "/");
+}
+
+export async function logoutAction() {
+  await clearSession();
+  redirect("/login");
+}
+
+async function move(type: "IN" | "OUT", f: FormData) {
+  const u = await need();
+  const back = type === "IN" ? "/new?type=in" : "/new?type=out";
+  return run(back, async () => {
+    allow(u.role, type === "IN" ? ["owner", "warehouse"] : ["owner", "warehouse", "production", "manager"]);
+    const productId = t(f, "productId");
+    const quantity = Number(t(f, "quantity"));
+    const orderId = t(f, "orderId") || null;
+    const reason = t(f, "reason");
+    const note = t(f, "note");
+    const finalNote = type === "OUT" && !orderId && reason ? `${reason}${note ? ` · ${note}` : ""}` : note || null;
+    await addMovement({
+      companyId: u.companyId,
+      userId: u.id,
+      productId,
+      type,
+      quantity,
+      orderId,
+      note: finalNote,
+    });
+    await notifyLowStockAfterMove({ companyId: u.companyId, productId, type, quantity, actorId: u.id });
+  }, `${back}&ok=${encodeURIComponent(type === "IN" ? "Приход записан" : "Расход записан")}`);
+}
+
+export async function receiptAction(f: FormData) {
+  return move("IN", f);
+}
+export async function issueAction(f: FormData) {
+  return move("OUT", f);
+}
+
+export async function addProductAction(f: FormData) {
+  const u = await need();
+  return run("/products", async () => {
+    allow(u.role, ["owner", "warehouse"]);
+    const name = t(f, "name"), min = asInt(t(f, "minStock") || "0", 0);
+    if (!name || !Number.isFinite(min) || min < 0)
+      throw new AppError("Укажите название и минимальный остаток (целое число, не меньше 0)");
+    const unit = t(f, "unit") || "шт.";
+    const code = t(f, "code") || null;
+    const category = t(f, "category") || null;
+    const initial = asInt(t(f, "initial") || "0", 0);
+    if (!Number.isFinite(initial) || initial < 0) throw new AppError("Начальный остаток — целое число, не меньше 0");
+    const p = await prisma.product.create({ data: { companyId: u.companyId, name, code, category, unit, minStock: min } });
+    if (initial > 0) {
+      await addMovement({ companyId: u.companyId, userId: u.id, productId: p.id, type: "IN", quantity: initial, note: "Начальный остаток" });
+    }
+  }, "/products?ok=" + encodeURIComponent("Товар добавлен"));
+}
+
+export async function updateProductAction(f: FormData) {
+  const u = await need();
+  const id = t(f, "id");
+  const back = id ? `/products/${id}` : "/products";
+  return run(back, async () => {
+    allow(u.role, ["owner", "warehouse"]);
+    const name = t(f, "name");
+    const min = asInt(t(f, "minStock") || "0", 0);
+    if (!name || !Number.isFinite(min) || min < 0)
+      throw new AppError("Укажите название и минимальный остаток (целое число, не меньше 0)");
+    const unit = t(f, "unit") || "шт.";
+    const r = await prisma.product.updateMany({
+      where: { id, companyId: u.companyId },
+      data: { name, code: t(f, "code") || null, category: t(f, "category") || null, unit, minStock: min },
+    });
+    if (r.count !== 1) throw new AppError("Товар не найден");
+  }, `${back}?ok=${encodeURIComponent("Товар обновлён")}`);
+}
+
+export async function archiveProductAction(f: FormData) {
+  const u = await need();
+  const id = t(f, "id");
+  const archive = t(f, "archive") === "1";
+  const back = id ? `/products/${id}` : "/products";
+  return run(back, async () => {
+    allow(u.role, ["owner", "warehouse"]);
+    const r = await prisma.product.updateMany({
+      where: { id, companyId: u.companyId },
+      data: { isArchived: archive },
+    });
+    if (r.count !== 1) throw new AppError("Товар не найден");
+  }, `${back}?ok=${encodeURIComponent(archive ? "Товар перенесён в архив" : "Товар возвращён в работу")}`);
+}
+
+export async function addOrderAction(f: FormData) {
+  const u = await need();
+  return run("/orders", async () => {
+    allow(u.role, ["owner", "manager"]);
+    const client = t(f, "clientName");
+    if (!client) throw new AppError("Укажите имя клиента");
+    const number = t(f, "number") || (await nextOrderNumber(u.companyId));
+    if (await orderNumberTaken(u.companyId, number))
+      throw new AppError("Заказ с таким номером уже есть");
+    const due = t(f, "dueDate");
+    await prisma.order.create({
+      data: {
+        companyId: u.companyId,
+        number,
+        clientName: client,
+        dueDate: due ? new Date(`${due}T12:00:00`) : null,
+      },
+    });
+  }, "/orders?ok=" + encodeURIComponent("Заказ создан"));
+}
+
+export async function updateOrderAction(f: FormData) {
+  const u = await need();
+  const id = t(f, "orderId");
+  const back = id ? `/orders/${id}` : "/orders";
+  return run(back, async () => {
+    allow(u.role, ["owner", "manager"]);
+    const number = t(f, "number");
+    const client = t(f, "clientName");
+    if (!number || !client) throw new AppError("Укажите номер заказа и клиента");
+    if (await orderNumberTaken(u.companyId, number, id))
+      throw new AppError("Заказ с таким номером уже есть");
+    const due = t(f, "dueDate");
+    const r = await prisma.order.updateMany({
+      where: { id, companyId: u.companyId },
+      data: { number, clientName: client, dueDate: due ? new Date(`${due}T12:00:00`) : null },
+    });
+    if (r.count !== 1) throw new AppError("Заказ не найден");
+  }, `${back}?ok=${encodeURIComponent("Заказ обновлён")}`);
+}
+
+export async function inviteAction(f: FormData) {
+  const u = await need();
+  return run("/staff", async () => {
+    allow(u.role, ["owner"]);
+    const name = t(f, "name"), role = t(f, "role");
+    if (!name || !["warehouse", "manager", "production"].includes(role))
+      throw new AppError("Укажите имя и роль");
+    await prisma.invitation.create({
+      data: { companyId: u.companyId, name, role, code: randomBytes(4).toString("hex"), expiresAt: new Date(Date.now() + 3 * 864e5) },
+    });
+  }, "/staff?ok=" + encodeURIComponent("Приглашение создано"));
+}
+
+export async function deleteInviteAction(f: FormData) {
+  const u = await need();
+  return run("/staff", async () => {
+    allow(u.role, ["owner"]);
+    const id = t(f, "id");
+    await prisma.invitation.deleteMany({ where: { id, companyId: u.companyId, usedAt: null } });
+  }, "/staff?ok=" + encodeURIComponent("Приглашение отменено"));
+}
+
+const ORDER_STATUSES = ["in_work", "ready", "shipped", "cancelled"] as const;
+
+export async function setOrderStatusAction(f: FormData) {
+  const u = await need();
+  const id = t(f, "orderId");
+  return run(`/orders/${id}`, async () => {
+    allow(u.role, ["owner", "manager"]);
+    const status = t(f, "status");
+    if (!ORDER_STATUSES.includes(status as (typeof ORDER_STATUSES)[number])) throw new AppError("Неизвестный статус");
+    const r = await prisma.order.updateMany({ where: { id, companyId: u.companyId }, data: { status } });
+    if (r.count !== 1) throw new AppError("Заказ не найден");
+  }, `/orders/${id}?ok=${encodeURIComponent("Статус обновлён")}`);
+}
+
+export async function updateCompanyAction(f: FormData) {
+  const u = await need();
+  return run("/settings", async () => {
+    allow(u.role, ["owner"]);
+    const name = t(f, "company");
+    if (!name) throw new AppError("Название компании не может быть пустым");
+    await prisma.company.update({ where: { id: u.companyId }, data: { name } });
+  }, "/settings?ok=" + encodeURIComponent("Название обновлено"));
+}
+
+export async function updateProfileAction(f: FormData) {
+  const u = await need();
+  return run("/settings", async () => {
+    const name = t(f, "name");
+    const phoneRaw = t(f, "phone");
+    if (!name || !phoneRaw) throw new AppError("Укажите имя и телефон");
+    if (phoneKey(phoneRaw).length < 9) throw new AppError("Проверьте номер телефона");
+    const phone = normalizePhone(phoneRaw);
+    const clash = await prisma.user.findFirst({
+      where: { phone: { in: phoneVariants(phone) }, NOT: { id: u.id } },
+      select: { id: true },
+    });
+    if (clash) throw new AppError("Этот телефон уже занят другим сотрудником");
+    await prisma.user.update({ where: { id: u.id }, data: { name, phone } });
+    await setSession({ ...u, name });
+  }, "/settings?ok=" + encodeURIComponent("Профиль обновлён"));
+}
+
+export async function changePasswordAction(f: FormData) {
+  const u = await need();
+  return run("/settings", async () => {
+    const current = t(f, "current");
+    const next = t(f, "next");
+    const repeat = t(f, "repeat");
+    if (next.length < 6) throw new AppError("Новый пароль должен быть не короче 6 символов");
+    if (next !== repeat) throw new AppError("Пароли не совпадают");
+    const user = await prisma.user.findUnique({ where: { id: u.id } });
+    if (!user?.passwordHash || !(await bcrypt.compare(current, user.passwordHash)))
+      throw new AppError("Текущий пароль неверен");
+    await prisma.user.update({ where: { id: u.id }, data: { passwordHash: await bcrypt.hash(next, 10) } });
+    await setSession(u);
+  }, "/settings?ok=" + encodeURIComponent("Пароль изменён"));
+}
+
+export async function linkTelegramAction() {
+  const u = await need();
+  const user = await prisma.user.findUnique({ where: { id: u.id }, select: { telegramId: true } });
+  if (!user) redirect(`/settings?e=${encodeURIComponent("Пользователь не найден")}`);
+  if (user.telegramId) redirect(`/settings?e=${encodeURIComponent("Telegram уже привязан")}`);
+  const code = randomBytes(4).toString("hex");
+  await prisma.telegramLink.upsert({
+    where: { userId: u.id },
+    create: { userId: u.id, code, expiresAt: new Date(Date.now() + 15 * 60_000) },
+    update: { code, expiresAt: new Date(Date.now() + 15 * 60_000) },
+  });
+  redirect(`/settings?link=${code}#telegram`);
+}
+
+export async function unlinkTelegramAction(f: FormData) {
+  const u = await need();
+  const back = safeBack(t(f, "back"), "/staff");
+  return run(back, async () => {
+    const id = t(f, "userId") || u.id;
+    const target = await prisma.user.findFirst({ where: { id, companyId: u.companyId }, select: { id: true } });
+    if (!target) throw new AppError("Сотрудник не найден");
+    if (u.role !== "owner" && target.id !== u.id) throw new AppError("Нет доступа к этому действию");
+    await prisma.user.update({ where: { id: target.id }, data: { telegramId: null } });
+  }, `${back}?ok=${encodeURIComponent("Telegram отвязан")}`);
+}
+
+export async function setStaffCredentialsAction(f: FormData) {
+  const u = await need();
+  return run("/staff", async () => {
+    allow(u.role, ["owner"]);
+    const userId = t(f, "userId");
+    const phoneRaw = t(f, "phone");
+    const password = t(f, "password");
+    if (!userId || !phoneRaw || password.length < 6)
+      throw new AppError("Выберите сотрудника, укажите телефон и пароль (не короче 6 символов)");
+    const target = await prisma.user.findFirst({ where: { id: userId, companyId: u.companyId }, select: { id: true } });
+    if (!target) throw new AppError("Сотрудник не найден");
+    if (phoneKey(phoneRaw).length < 9) throw new AppError("Проверьте номер телефона");
+    const phone = normalizePhone(phoneRaw);
+    const clash = await prisma.user.findFirst({
+      where: { phone: { in: phoneVariants(phone) }, NOT: { id: target.id } },
+      select: { id: true },
+    });
+    if (clash) throw new AppError("Этот телефон уже занят другим сотрудником");
+    await prisma.user.update({
+      where: { id: target.id },
+      data: { phone, passwordHash: await bcrypt.hash(password, 10) },
+    });
+  }, "/staff?ok=" + encodeURIComponent("Доступ в веб-панель сохранён"));
+}
+
+export async function updatePrefsAction(f: FormData) {
+  const u = await need();
+  return run("/settings", async () => {
+    allow(u.role, ["owner"]);
+    const language = t(f, "language") === "uz" ? "uz" : "ru";
+    const morningReport = t(f, "morningReport") === "on";
+    const reportTime = /^\d{2}:\d{2}$/.test(t(f, "reportTime")) ? t(f, "reportTime") : "09:00";
+    await prisma.company.update({ where: { id: u.companyId }, data: { language, morningReport, reportTime } });
+  }, "/settings?ok=" + encodeURIComponent("Настройки сохранены"));
+}

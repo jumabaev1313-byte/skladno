@@ -1,0 +1,73 @@
+name: skladno
+
+services:
+  # Сайт: Next.js + Prisma. Перед стартом досоздаёт схему в /data/prod.db.
+  web:
+    image: skladno-app
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_BOT_URL: ${NEXT_PUBLIC_BOT_URL:-}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: file:/data/prod.db
+      TZ: ${TZ:-Asia/Tashkent}
+      APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Tashkent}
+    volumes:
+      - data:/data
+    expose:
+      - "3000"
+    command: sh -c "npx prisma db push --skip-generate && npm start"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  # Telegram-бот: long polling, отдельный процесс, та же база и тот же образ.
+  bot:
+    image: skladno-app
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: file:/data/prod.db
+      TZ: ${TZ:-Asia/Tashkent}
+      APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Tashkent}
+    volumes:
+      - data:/data
+    depends_on:
+      web:
+        condition: service_healthy
+    command: ["npm", "run", "bot:prod"]
+
+  # HTTPS-прокси с автоматическим сертификатом Let's Encrypt.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?Задайте DOMAIN в .env, например sklad.example.com}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+
+volumes:
+  data:
+  caddy_data:
+  caddy_config:

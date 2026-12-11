@@ -1,0 +1,114 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  url      = env("DATABASE_URL")
+  provider = "sqlite"
+}
+
+model Company {
+  id            String     @id @default(cuid())
+  name          String
+  language      String     @default("ru")
+  morningReport Boolean    @default(true)
+  reportTime    String     @default("09:00")
+  lastReportAt  DateTime?
+  users         User[]
+  products      Product[]
+  orders        Order[]
+  movements     Movement[]
+  invitations   Invitation[]
+}
+
+model User {
+  id           String     @id @default(cuid())
+  companyId    String
+  name         String
+  phone        String?    @unique
+  passwordHash String?
+  telegramId   String?    @unique
+  role         String     @default("owner") // owner, warehouse, manager, production
+  company      Company    @relation(fields: [companyId], references: [id])
+  movements    Movement[]
+  telegramLink TelegramLink?
+}
+
+model Product {
+  id         String     @id @default(cuid())
+  companyId  String
+  name       String
+  code       String?
+  category   String?
+  unit       String     @default("шт.")
+  minStock   Int        @default(0)
+  isArchived Boolean    @default(false)
+  company    Company    @relation(fields: [companyId], references: [id])
+  stock      Stock?
+  movements  Movement[]
+
+  @@index([companyId, category])
+  @@index([companyId, isArchived])
+}
+
+model Stock {
+  productId String  @id
+  quantity  Int     @default(0)
+  product   Product @relation(fields: [productId], references: [id])
+}
+
+model Order {
+  id         String     @id @default(cuid())
+  companyId  String
+  number     String
+  clientName String
+  dueDate    DateTime?
+  status     String     @default("in_work") // in_work, ready, shipped, cancelled
+  createdAt  DateTime   @default(now())
+  company    Company    @relation(fields: [companyId], references: [id])
+  movements  Movement[]
+
+  @@index([companyId, status, createdAt])
+}
+
+model Movement {
+  id        String   @id @default(cuid())
+  companyId String
+  productId String
+  type      String // IN, OUT
+  quantity  Int
+  userId    String
+  orderId   String?
+  note      String?
+  createdAt DateTime @default(now())
+  company   Company  @relation(fields: [companyId], references: [id])
+  product   Product  @relation(fields: [productId], references: [id])
+  user      User     @relation(fields: [userId], references: [id])
+  order     Order?   @relation(fields: [orderId], references: [id])
+
+  @@index([companyId, createdAt])
+  @@index([companyId, productId])
+  @@index([companyId, orderId])
+}
+
+model Invitation {
+  id        String    @id @default(cuid())
+  companyId String
+  name      String
+  role      String
+  code      String    @unique
+  usedAt    DateTime?
+  expiresAt DateTime
+  company   Company   @relation(fields: [companyId], references: [id])
+
+  @@index([companyId, usedAt])
+}
+
+// Одноразовый код, которым уже существующий пользователь привязывает Telegram.
+model TelegramLink {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  code      String   @unique
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
