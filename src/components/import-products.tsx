@@ -36,11 +36,20 @@ function findColumn(header: Cell[], keys: string[]) {
 }
 
 function detect(header: Cell[]): Mapping {
+  // «Минимальный остаток» содержит слово «остаток», поэтому для остатка
+  // пропускаем колонки, похожие на минимум.
+  const stock = header.findIndex((h) => {
+    const value = norm(h);
+    return value.length > 0
+      && !MIN_KEYS.some((k) => value.includes(k))
+      && STOCK_KEYS.some((k) => value.includes(k));
+  });
+  const purchase = findColumn(header, ["закуп", "приход", "себестоим"]);
   return {
     name: findColumn(header, NAME_KEYS),
-    stock: findColumn(header, STOCK_KEYS),
+    stock,
     minStock: findColumn(header, MIN_KEYS),
-    price: findColumn(header, PRICE_KEYS),
+    price: purchase >= 0 ? purchase : findColumn(header, PRICE_KEYS),
   };
 }
 
