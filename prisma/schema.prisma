@@ -17,11 +17,17 @@ model Company {
   // План месяца в деньгах (сум). 0 — план не задан.
   planInMonth   Int        @default(0)
   planOutMonth  Int        @default(0)
+  // Месячный отчёт владельцам: день 1–28, 0 — последний день месяца;
+  // час указан по часовому поясу приложения (Ташкент).
+  reportEnabled Boolean    @default(false)
+  reportDay     Int        @default(1)
+  reportHour    Int        @default(9)
   users         User[]
   products      Product[]
   orders        Order[]
   movements     Movement[]
   invitations   Invitation[]
+  reportLogs    ReportLog[]
 }
 
 model User {
@@ -30,11 +36,14 @@ model User {
   name         String
   phone        String?    @unique
   passwordHash String?
+  // Устаревшее поле. Оставлено для сверки миграции; новые привязки — в TelegramLink.
   telegramId   String?    @unique
   role         String     @default("owner") // owner, warehouse, manager, production
   company      Company    @relation(fields: [companyId], references: [id])
   movements    Movement[]
-  telegramLink TelegramLink?
+  telegramLinks TelegramLink[]
+  bindCode      TelegramBindCode?
+  loginTokens   LoginToken[]
 }
 
 model Product {
@@ -88,6 +97,8 @@ model Movement {
   userId    String
   orderId   String?
   note      String?
+  // Откуда пришло движение: web — панель, bot — Telegram.
+  source    String   @default("web")
   createdAt DateTime @default(now())
   company   Company  @relation(fields: [companyId], references: [id])
   product   Product  @relation(fields: [productId], references: [id])
@@ -112,13 +123,55 @@ model Invitation {
   @@index([companyId, usedAt])
 }
 
-// Одноразовый код, которым уже существующий пользователь привязывает Telegram.
+// Привязка Telegram-аккаунта к аккаунту сотрудника. У одного Telegram может быть
+// несколько аккаунтов в разных компаниях, но активен ровно один.
 model TelegramLink {
+  id         String   @id @default(cuid())
+  telegramId String
+  userId     String
+  isActive   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([telegramId, userId])
+  @@index([telegramId])
+}
+
+// Одноразовый код для привязки Telegram к уже существующему аккаунту.
+model TelegramBindCode {
   id        String   @id @default(cuid())
   userId    String   @unique
   code      String   @unique
   expiresAt DateTime
+  createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Одноразовая ссылка для входа в веб-панель из Telegram.
+// В базе хранится только хэш; сам токен живёт в ссылке.
+model LoginToken {
+  id         String   @id @default(cuid())
+  userId     String
+  tokenHash  String   @unique
+  expiresAt  DateTime
+  usedAt     DateTime?
+  redirectTo String?
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+// Отметка об отправленном месячном отчёте: защищает от повторной рассылки.
+model ReportLog {
+  id        String   @id @default(cuid())
+  companyId String
+  period    String // "2026-12"
+  sentCount Int      @default(0)
+  createdAt DateTime @default(now())
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, period])
 }
 
 // Состояние диалога бота. Нужно для Vercel: между запросами память не сохраняется.

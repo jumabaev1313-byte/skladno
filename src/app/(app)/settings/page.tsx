@@ -7,6 +7,7 @@ import {
   updateCompanyAction,
   updatePrefsAction,
   updateProfileAction,
+  updateReportAction,
 } from "@/app/actions";
 import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
@@ -24,11 +25,20 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
 
   const [company, user, products, users] = await Promise.all([
     prisma.company.findUnique({ where: { id: u.companyId } }),
-    prisma.user.findUnique({ where: { id: u.id }, select: { name: true, phone: true, passwordHash: true, telegramId: true } }),
+    prisma.user.findUnique({
+      where: { id: u.id },
+      select: {
+        name: true,
+        phone: true,
+        passwordHash: true,
+        telegramLinks: { orderBy: { createdAt: "asc" } },
+      },
+    }),
     prisma.product.findMany({ where: { companyId: u.companyId, isArchived: false }, select: { category: true } }),
     prisma.user.count({ where: { companyId: u.companyId } }),
   ]);
   if (!company || !user) return null;
+  const myLinks = user.telegramLinks;
 
   const categories = [...new Set(products.map((p) => p.category || "Другое"))].sort((a, b) => a.localeCompare(b, "ru"));
   const owner = u.role === "owner";
@@ -105,6 +115,39 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
             </div>
           </section>
 
+          <section className="card" id="monthly-report">
+            <div className="card-head"><div><h2>Месячный отчёт</h2><p>Итоги прошлого месяца и файл со всеми товарами — владельцам в Telegram.</p></div></div>
+            <div className="card-body">
+              <form action={updateReportAction} className="form">
+                <label style={{ display: "flex", alignItems: "center", gap: 9, fontSize: 13.5 }}>
+                  <input type="checkbox" name="reportEnabled" defaultChecked={company.reportEnabled} disabled={!owner} />
+                  Присылать месячный отчёт владельцам
+                </label>
+                <div className="form-row">
+                  <div className="field">
+                    <label>День месяца</label>
+                    <select className="select" name="reportDay" defaultValue={String(company.reportDay)} disabled={!owner}>
+                      {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+                        <option key={d} value={d}>{d}</option>
+                      ))}
+                      <option value="last">Последний день месяца</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Час отправки ({timezone})</label>
+                    <input className="input" name="reportHour" type="number" min={0} max={23} defaultValue={company.reportHour} disabled={!owner} />
+                  </div>
+                </div>
+                <p className="small muted">
+                  В отчёт входят движения за прошлый полный месяц и остатки на день отправки.
+                  Проверка запускается раз в сутки, поэтому отчёт может прийти позже выбранного часа.
+                  Если день пропущен, он отправится при следующей проверке.
+                </p>
+                <div><button className="btn btn-primary" disabled={!owner}>Сохранить отчёт</button></div>
+              </form>
+            </div>
+          </section>
+
           <section className="card" id="security">
             <div className="card-head"><div><h2>Безопасность</h2><p>Смена пароля для входа в панель.</p></div></div>
             <div className="card-body">
@@ -142,56 +185,82 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               <dt>Товаров</dt><dd>{products.length}</dd>
               <dt>Категорий</dt><dd>{categories.length}</dd>
               <dt>Telegram-бот</dt><dd>{process.env.TELEGRAM_BOT_TOKEN ? <Badge tone="success">Настроен</Badge> : <Badge tone="warn">Токен не задан</Badge>}</dd>
-              <dt>Мой Telegram</dt><dd>{user.telegramId ? <Badge tone="success">Привязан</Badge> : <Badge tone="neutral">Не привязан</Badge>}</dd>
+              <dt>Мой Telegram</dt><dd>{myLinks.length > 0 ? <Badge tone="success">Привязан</Badge> : <Badge tone="neutral">Не привязан</Badge>}</dd>
               <dt>Язык</dt><dd>{company.language === "uz" ? "Oʻzbekcha" : "Русский"}</dd>
             </dl>
           </section>
 
-          {owner ? (
-            <section className="card card-pad" id="telegram">
-              <div className="section-title" style={{ margin: "0 0 10px" }}><h2>Telegram владельца</h2></div>
-              {user.telegramId ? (
-                <>
-                  <p className="small muted">
-                    Утренняя сводка и уведомления о низком остатке приходят в этот Telegram.
-                    Последняя сводка: {company.lastReportAt ? fmtDateTime(company.lastReportAt) : "ещё не отправлялась"}.
-                  </p>
-                  <form action={unlinkTelegramAction} style={{ marginTop: 12 }}>
-                    <input type="hidden" name="userId" value={u.id} />
-                    <input type="hidden" name="back" value="/settings" />
-                    <button className="btn btn-sm">Отвязать Telegram</button>
-                  </form>
-                </>
-              ) : (
-                <>
-                  <p className="small muted">
-                    Привяжите Telegram, чтобы получать утреннюю сводку и предупреждения о низком остатке.
-                  </p>
-                  {linkCode ? (
-                    <div className="notice" style={{ marginTop: 12, display: "block" }}>
+          <section className="card card-pad" id="telegram">
+            <div className="section-title" style={{ margin: "0 0 10px" }}><h2>Мой Telegram</h2></div>
+            {myLinks.length > 0 ? (
+              <>
+                <p className="small muted">
+                  {owner
+                    ? "Сюда приходят утренняя сводка, месячный отчёт и уведомления о низком остатке. "
+                    : "Через этот Telegram вы работаете с ботом. "}
+                  Последняя сводка: {company.lastReportAt ? fmtDateTime(company.lastReportAt) : "ещё не отправлялась"}.
+                </p>
+                <div style={{ marginTop: 12, display: "grid", gap: 8 }}>
+                  {myLinks.map((link) => (
+                    <div key={link.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
                       <div>
-                        Отправьте боту команду <code style={{ fontWeight: 700 }}>/start {linkCode}</code>.
-                        Код действует 15 минут.
+                        <div className="strong">Telegram ID {link.telegramId}</div>
+                        <div className="small muted">Привязан {fmtDateTime(link.createdAt)}</div>
                       </div>
-                      {deepLink ? (
-                        <div style={{ marginTop: 10 }}>
-                          <a className="btn btn-sm btn-primary" href={deepLink} target="_blank" rel="noreferrer">
-                            <Icon name="send" size={15} /> Открыть бота и привязать
-                          </a>
-                        </div>
-                      ) : null}
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        {link.isActive ? <Badge tone="success">Активен</Badge> : <Badge tone="neutral">Не активен</Badge>}
+                        <form action={unlinkTelegramAction}>
+                          <input type="hidden" name="linkId" value={link.id} />
+                          <input type="hidden" name="userId" value={u.id} />
+                          <input type="hidden" name="back" value="/settings" />
+                          <button className="btn btn-sm btn-ghost">Отвязать</button>
+                        </form>
+                      </div>
                     </div>
-                  ) : null}
-                  <form action={linkTelegramAction} style={{ marginTop: 12 }}>
-                    <button className="btn btn-soft"><Icon name="link" size={15} /> Привязать Telegram</button>
-                  </form>
-                  {!botUrl() ? (
-                    <p className="small muted" style={{ marginTop: 10 }}>
-                      Чтобы появилась кнопка перехода, задайте NEXT_PUBLIC_BOT_URL в .env и пересоберите проект.
-                    </p>
-                  ) : null}
-                </>
-              )}
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p className="small muted">
+                Привяжите Telegram, чтобы работать с ботом{owner ? ", получать сводку и предупреждения о низком остатке" : ""}.
+              </p>
+            )}
+
+            {linkCode ? (
+              <div className="notice" style={{ marginTop: 12, display: "block" }}>
+                <div>
+                  Отправьте боту команду <code style={{ fontWeight: 700 }}>/start {linkCode}</code>.
+                  Код действует 15 минут и подходит только для вашего аккаунта.
+                </div>
+                {deepLink ? (
+                  <div style={{ marginTop: 10 }}>
+                    <a className="btn btn-sm btn-primary" href={deepLink} target="_blank" rel="noreferrer">
+                      <Icon name="send" size={15} /> Открыть бота и привязать
+                    </a>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            <form action={linkTelegramAction} style={{ marginTop: 12 }}>
+              <button className="btn btn-soft"><Icon name="link" size={15} /> {myLinks.length > 0 ? "Привязать ещё Telegram" : "Привязать Telegram"}</button>
+            </form>
+            {!botUrl() ? (
+              <p className="small muted" style={{ marginTop: 10 }}>
+                Чтобы появилась кнопка перехода, задайте NEXT_PUBLIC_BOT_URL в .env и пересоберите проект.
+              </p>
+            ) : null}
+          </section>
+
+          {owner ? (
+            <section className="card card-pad">
+              <div className="section-title" style={{ margin: "0 0 10px" }}><h2>Аккаунты сотрудников</h2></div>
+              <p className="small muted">
+                Один Telegram может работать с несколькими аккаунтами в разных компаниях.
+                Отвязать сотрудника можно в разделе «Сотрудники».
+              </p>
+              <div style={{ marginTop: 12 }}>
+                <a className="btn btn-soft" href="/staff"><Icon name="users" size={15} /> Открыть сотрудников</a>
+              </div>
             </section>
           ) : null}
 

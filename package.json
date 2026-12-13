@@ -12,6 +12,8 @@
     "db:push": "prisma db push",
     "db:neon": "node scripts/db-push.mjs",
     "db:migrate-neon": "node scripts/migrate-sqlite-to-neon.mjs",
+    "db:migrate-telegram": "node --env-file=.env scripts/migrate-telegram-links.mjs",
+    "db:migrate-telegram:neon": "node scripts/migrate-telegram-links.mjs --neon",
     "seed": "tsx --env-file=.env prisma/seed.ts",
     "test": "vitest run"
   },

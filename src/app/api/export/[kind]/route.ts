@@ -84,11 +84,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
       (!q || m.product.name.toLowerCase().includes(q) || (m.product.code ?? "").toLowerCase().includes(q) || m.user.name.toLowerCase().includes(q))
     );
     rows = [
-      ["Дата", "Время", "Тип", "Товар", "Код", "Количество", "Ед. изм.", "Сотрудник", "Заказ", "Клиент", "Основание"],
+      ["Дата", "Время", "Тип", "Товар", "Код", "Количество", "Ед. изм.", "Сотрудник", "Источник", "Заказ", "Клиент", "Основание"],
       ...list.map((m) => [
         fmtDateShort(m.createdAt), fmtTime(m.createdAt), m.type === "IN" ? "Приход" : "Расход",
         m.product.name, m.product.code ?? "", m.quantity, m.product.unit,
-        m.user.name, m.order?.number ?? "", m.order?.clientName ?? "", m.note ?? "",
+        m.user.name, m.source === "bot" ? "Бот" : "Веб",
+        m.order?.number ?? "", m.order?.clientName ?? "", m.note ?? "",
       ]),
     ];
     name = "dvizheniya";

@@ -10,6 +10,7 @@ export type MovementInput = {
   quantity: number;
   orderId?: string | null;
   note?: string | null;
+  source?: "web" | "bot";
 };
 
 // Единственное место, где меняется остаток. Минус невозможен:
@@ -31,7 +32,16 @@ export async function addMovement(a: MovementInput) {
       if (r.count !== 1) throw new AppError(`Недостаточно на складе: «${p.name}»`);
     }
     return tx.movement.create({
-      data: { companyId: a.companyId, productId: p.id, type: a.type, quantity: q, userId: a.userId, orderId: a.orderId || null, note: a.note || null },
+      data: {
+        companyId: a.companyId,
+        productId: p.id,
+        type: a.type,
+        quantity: q,
+        userId: a.userId,
+        orderId: a.orderId || null,
+        note: a.note || null,
+        source: a.source ?? "web",
+      },
     });
   });
 }

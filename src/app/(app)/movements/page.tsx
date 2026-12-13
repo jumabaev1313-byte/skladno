@@ -110,7 +110,7 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
             <div className="table-wrap">
               <table>
                 <thead>
-                  <tr><th>Время</th><th>Тип</th><th>Товар</th><th className="right">Количество</th><th>Сотрудник</th><th>Заказ / основание</th></tr>
+                  <tr><th>Время</th><th>Тип</th><th>Товар</th><th className="right">Количество</th><th>Сотрудник</th><th>Источник</th><th>Заказ / основание</th></tr>
                 </thead>
                 <tbody>
                   {list.slice(0, 200).map((m) => (
@@ -128,6 +128,13 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
                         {m.type === "IN" ? "+" : "−"}{m.quantity} {m.product.unit}
                       </td>
                       <td>{m.user.name}</td>
+                      <td>
+                        {m.source === "bot" ? (
+                          <Badge tone="info">бот</Badge>
+                        ) : (
+                          <span className="small muted">веб</span>
+                        )}
+                      </td>
                       <td className="muted">
                         {m.order ? <Link href={`/orders/${m.orderId}`} className="strong" style={{ color: "var(--green)" }}>№ {m.order.number}</Link> : (m.note || "Без заказа")}
                       </td>

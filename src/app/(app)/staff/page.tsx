@@ -33,7 +33,11 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   }
 
   const [staff, invites, lastMoves] = await Promise.all([
-    prisma.user.findMany({ where: { companyId: u.companyId }, orderBy: [{ role: "asc" }, { name: "asc" }] }),
+    prisma.user.findMany({
+      where: { companyId: u.companyId },
+      include: { telegramLinks: { orderBy: [{ isActive: "desc" }, { createdAt: "asc" }] } },
+      orderBy: [{ role: "asc" }, { name: "asc" }],
+    }),
     prisma.invitation.findMany({ where: { companyId: u.companyId, usedAt: null, expiresAt: { gt: new Date() } }, orderBy: { expiresAt: "desc" } }),
     prisma.movement.groupBy({ by: ["userId"], where: { companyId: u.companyId }, _max: { createdAt: true } }),
   ]);
@@ -52,7 +56,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <div className="card stat-card"><div className="top"><span>Активных сотрудников</span><Icon name="users" size={17} className="ico" /></div><div className="value">{staff.length}</div><div className="hint">Включая владельца</div></div>
         <div className="card stat-card"><div className="top"><span>Ожидают принятия</span><Icon name="clock" size={17} className="ico" /></div><div className="value">{invites.length}</div><div className="hint">Приглашения в Telegram</div></div>
         <div className="card stat-card"><div className="top"><span>Веб-доступ</span><Icon name="shield" size={17} className="ico" /></div><div className="value">{staff.filter((s) => s.passwordHash).length}</div><div className="hint">Могут войти по телефону</div></div>
-        <div className="card stat-card"><div className="top"><span>Telegram привязан</span><Icon name="send" size={17} className="ico" /></div><div className="value">{staff.filter((s) => s.telegramId).length}</div><div className="hint">Работают через бота</div></div>
+        <div className="card stat-card"><div className="top"><span>Telegram привязан</span><Icon name="send" size={17} className="ico" /></div><div className="value">{staff.filter((s) => s.telegramLinks.length > 0).length}</div><div className="hint">Работают через бота</div></div>
       </div>
 
       <section className="card">
@@ -68,27 +72,36 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                       <span className="avatar sm">{s.name.trim().charAt(0).toUpperCase()}</span>
                       <div>
                         <div className="strong">{s.name}</div>
-                        <div className="small muted">{s.phone || (s.telegramId ? "Telegram" : "Без контактов")}</div>
+                        <div className="small muted">{s.phone || (s.telegramLinks.length > 0 ? "Telegram" : "Без контактов")}</div>
                       </div>
                     </div>
                   </td>
                   <td><Badge tone={s.role === "owner" ? "success" : "neutral"}>{ROLE_LABEL[s.role] ?? s.role}</Badge></td>
                   <td>
                     <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
-                      {s.telegramId ? <Badge tone="success"><span className="dot" />Telegram</Badge> : null}
+                      {s.telegramLinks.map((link) => (
+                        <Badge key={link.id} tone="success">
+                          <span className="dot" />Telegram {link.telegramId}
+                        </Badge>
+                      ))}
                       {s.passwordHash ? <Badge tone="info">Веб</Badge> : null}
-                      {!s.telegramId && !s.passwordHash ? <Badge tone="warn">Нет доступа</Badge> : null}
+                      {s.telegramLinks.length === 0 && !s.passwordHash ? <Badge tone="warn">Нет доступа</Badge> : null}
                     </div>
                   </td>
                   <td className="muted small">{last.get(s.id) ? fmtDateTime(last.get(s.id)) : "—"}</td>
                   <td className="right">
-                    {s.telegramId ? (
-                      <form action={unlinkTelegramAction}>
-                        <input type="hidden" name="userId" value={s.id} />
-                        <input type="hidden" name="back" value="/staff" />
-                        <button className="btn btn-sm btn-ghost" title="Освободить Telegram для другого аккаунта">Отвязать TG</button>
-                      </form>
-                    ) : null}
+                    <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }}>
+                      {s.telegramLinks.map((link) => (
+                        <form action={unlinkTelegramAction} key={link.id}>
+                          <input type="hidden" name="linkId" value={link.id} />
+                          <input type="hidden" name="userId" value={s.id} />
+                          <input type="hidden" name="back" value="/staff" />
+                          <button className="btn btn-sm btn-ghost" title={`Отвязать Telegram ${link.telegramId}`}>
+                            Отвязать TG
+                          </button>
+                        </form>
+                      ))}
+                    </div>
                   </td>
                 </tr>
               ))}

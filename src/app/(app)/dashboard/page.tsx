@@ -32,7 +32,7 @@ export default async function Home() {
     prisma.movement.findMany({ where: { companyId: u.companyId, createdAt: { gte: start } }, select: { type: true } }),
     prisma.product.findMany({ where: { companyId: u.companyId, isArchived: false }, include: { stock: true } }),
     prisma.movement.count({ where: { companyId: u.companyId, type: "IN" } }),
-    prisma.user.count({ where: { companyId: u.companyId, telegramId: { not: null } } }),
+    prisma.user.count({ where: { companyId: u.companyId, telegramLinks: { some: { isActive: true } } } }),
   ]);
 
   const categories = new Set(products.map((p) => p.category || "Другое")).size;

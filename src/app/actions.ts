@@ -9,6 +9,8 @@ import { phoneKey, phoneVariants, normalizePhone } from "@/lib/phone";
 import { nextOrderNumber, orderNumberTaken } from "@/lib/orders";
 import { notifyLowStockAfterMove } from "@/lib/alerts";
 import { tooManyAttempts, registerFailedAttempt, clearAttempts } from "@/lib/ratelimit";
+import { createBindCode } from "@/lib/telegram-links";
+import { consumeLoginToken, safeRedirect } from "@/lib/login-tokens";
 
 const t = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
@@ -333,15 +335,7 @@ export async function changePasswordAction(f: FormData) {
 export async function linkTelegramAction() {
   const u = await need();
   if (u.role === "viewer") redirect(`/settings?e=${encodeURIComponent("Демо-режим: изменения недоступны")}`);
-  const user = await prisma.user.findUnique({ where: { id: u.id }, select: { telegramId: true } });
-  if (!user) redirect(`/settings?e=${encodeURIComponent("Пользователь не найден")}`);
-  if (user.telegramId) redirect(`/settings?e=${encodeURIComponent("Telegram уже привязан")}`);
-  const code = randomBytes(4).toString("hex");
-  await prisma.telegramLink.upsert({
-    where: { userId: u.id },
-    create: { userId: u.id, code, expiresAt: new Date(Date.now() + 15 * 60_000) },
-    update: { code, expiresAt: new Date(Date.now() + 15 * 60_000) },
-  });
+  const { code } = await createBindCode(u.id);
   redirect(`/settings?link=${code}#telegram`);
 }
 
@@ -350,12 +344,46 @@ export async function unlinkTelegramAction(f: FormData) {
   denyDemo(u.role);
   const back = safeBack(t(f, "back"), "/staff");
   return run(back, async () => {
-    const id = t(f, "userId") || u.id;
-    const target = await prisma.user.findFirst({ where: { id, companyId: u.companyId }, select: { id: true } });
+    const linkId = t(f, "linkId");
+    const userId = t(f, "userId") || u.id;
+    const target = await prisma.user.findFirst({
+      where: { id: userId, companyId: u.companyId },
+      select: { id: true, name: true },
+    });
     if (!target) throw new AppError("Сотрудник не найден");
     if (u.role !== "owner" && target.id !== u.id) throw new AppError("Нет доступа к этому действию");
-    await prisma.user.update({ where: { id: target.id }, data: { telegramId: null } });
+
+    if (linkId) {
+      const removed = await prisma.telegramLink.deleteMany({ where: { id: linkId, userId: target.id } });
+      if (removed.count !== 1) throw new AppError("Привязка не найдена");
+    } else {
+      await prisma.telegramLink.deleteMany({ where: { userId: target.id } });
+    }
+
+    if (u.role === "owner" && target.id !== u.id) {
+      // Отвязка сотрудника владельцем — фиксируем в серверном логе.
+      console.log(
+        `[telegram] владелец ${u.name} (${u.id}) отвязал Telegram сотрудника ${target.name} (${target.id}) в ${new Date().toISOString()}`,
+      );
+    }
   }, `${back}?ok=${encodeURIComponent("Telegram отвязан")}`);
+}
+
+// Вход по одноразовой ссылке из Telegram. Токен гасится только по POST.
+export async function tgLoginAction(f: FormData) {
+  let claim: Awaited<ReturnType<typeof consumeLoginToken>> = null;
+  try {
+    claim = await consumeLoginToken(t(f, "token"));
+  } catch (error) {
+    // Не показываем человеку внутренние детали ошибки.
+    console.error("Не удалось погасить ссылку входа:", error);
+  }
+  if (!claim) {
+    redirect(`/login/tg?e=${encodeURIComponent("Ссылка недействительна или устарела. Запросите новую в боте.")}`);
+  }
+  const user = claim.user;
+  await setSession({ id: user.id, companyId: user.companyId, role: user.role, name: user.name });
+  redirect(safeRedirect(claim.redirectTo));
 }
 
 export async function setStaffCredentialsAction(f: FormData) {
@@ -392,6 +420,27 @@ export async function updatePrefsAction(f: FormData) {
     const reportTime = /^\d{2}:\d{2}$/.test(t(f, "reportTime")) ? t(f, "reportTime") : "09:00";
     await prisma.company.update({ where: { id: u.companyId }, data: { language, morningReport, reportTime } });
   }, "/settings?ok=" + encodeURIComponent("Настройки сохранены"));
+}
+
+// Ежемесячный отчёт владельцам: день 1–28 или последний (0), час по Ташкенту.
+export async function updateReportAction(f: FormData) {
+  const u = await need();
+  return run("/settings", async () => {
+    allow(u.role, ["owner"]);
+    denyDemo(u.role);
+    const reportEnabled = t(f, "reportEnabled") === "on";
+    const rawDay = t(f, "reportDay");
+    const reportDay = rawDay === "last" ? 0 : asInt(rawDay, 1);
+    if (!Number.isFinite(reportDay) || (reportDay !== 0 && (reportDay < 1 || reportDay > 28)))
+      throw new AppError("День отчёта: с 1 по 28 или последний день месяца");
+    const reportHour = asInt(t(f, "reportHour"), 9);
+    if (!Number.isFinite(reportHour) || reportHour < 0 || reportHour > 23)
+      throw new AppError("Час отчёта: от 0 до 23");
+    await prisma.company.update({
+      where: { id: u.companyId },
+      data: { reportEnabled, reportDay, reportHour },
+    });
+  }, "/settings?ok=" + encodeURIComponent("Настройки месячного отчёта сохранены"));
 }
 
 // План месяца в деньгах: владелец задаёт ориентир, отчёт показывает факт.

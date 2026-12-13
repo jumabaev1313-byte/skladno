@@ -2,8 +2,19 @@ import { Bot, InlineKeyboard, type Context } from "grammy";
 import { prisma } from "../src/lib/db";
 import { addMovement, AppError } from "../src/lib/movements";
 import { notifyLowStockAfterMove } from "../src/lib/alerts";
-import { sendTelegram } from "../src/lib/telegram";
+import { appUrl, sendTelegram } from "../src/lib/telegram";
 import { formatLocalDate, localDay, localMinutes, startOfLocalDay } from "../src/lib/time";
+import {
+  activateLink,
+  activeUser,
+  consumeBindCode,
+  linksForTelegram,
+  unlinkActive,
+} from "../src/lib/telegram-links";
+import { createLoginToken, loginUrl } from "../src/lib/login-tokens";
+import { sendMonthlyReport } from "../src/lib/monthly-report";
+import { periodTitle } from "../src/lib/report-schedule";
+import { ROLE_LABEL } from "../src/lib/format";
 
 // На Vercel этот модуль загружается и во время сборки, когда токена может ещё не быть.
 // В рабочем окружении TELEGRAM_BOT_TOKEN задаётся в переменных проекта.
@@ -11,11 +22,16 @@ const token = process.env.TELEGRAM_BOT_TOKEN ?? "0:build-placeholder";
 export const bot = new Bot(token);
 
 export const botCommands = [
-  { command: "start", description: "Начать работу / привязка по коду" },
+  { command: "start", description: "Начать работу / войти по коду" },
   { command: "stock", description: "Остатки склада" },
   { command: "in", description: "Приход материалов" },
   { command: "out", description: "Расход материалов" },
   { command: "find", description: "Найти товар по коду или названию" },
+  { command: "whoami", description: "Текущий аккаунт и роль" },
+  { command: "switch", description: "Сменить аккаунт" },
+  { command: "cabinet", description: "Открыть кабинет по ссылке" },
+  { command: "report", description: "Отправить месячный отчёт" },
+  { command: "logout", description: "Выйти из текущего аккаунта" },
   { command: "cancel", description: "Отменить текущий выбор" },
 ];
 
@@ -23,8 +39,14 @@ type Lang = "ru" | "uz";
 type MoveType = "IN" | "OUT";
 
 // На Vercel нет общей памяти между запросами, поэтому состояние диалога
-// храним в базе. Так выбор товара и ввод количества не теряются.
-type St = { productId: string; orderId: string | null; step: "order" | "qty" | "search" | "find"; type: MoveType };
+// храним в базе. userId защищает от продолжения ввода после смены аккаунта.
+type St = {
+  productId: string;
+  orderId: string | null;
+  step: "order" | "qty" | "search" | "find";
+  type: MoveType;
+  userId: string;
+};
 
 async function getState(telegramId: string): Promise<St | undefined> {
   const row = await prisma.telegramState.findUnique({ where: { telegramId } });
@@ -55,6 +77,26 @@ const ru = {
   out: "Расход",
   cancel: "Отмена",
   choose: "Выберите действие:",
+  switchAccount: "Сменить аккаунт",
+  logoutBtn: "Выйти",
+  cabinet: "Кабинет",
+  report: "Отчёт",
+  cabinetOpen: "Открыть кабинет",
+  cabinetSent: "Отправил ссылку на кабинет. Она действует 5 минут и открывается один раз.",
+  cabinetEmpty: "Не удалось создать ссылку. Проверьте адрес приложения в настройках.",
+  cabinetRate: "Слишком часто. Попробуйте позже.",
+  whoamiTitle: "Текущий аккаунт",
+  switchTitle: "Выберите аккаунт:",
+  switchOne: "У вас один аккаунт. Чтобы добавить ещё, отправьте /start КОД.",
+  switchDone: (name: string, company: string, role: string) => `Вы вошли как ${name}, компания «${company}», роль ${role}.`,
+  loggedIn: (name: string, company: string, role: string) => `Вы вошли как ${name}, компания «${company}», роль ${role}.`,
+  logoutDone: "Вы вышли из текущего аккаунта.",
+  logoutRest: "Вы вышли. Другие аккаунты остались — выберите их командой /switch.",
+  noAccounts: "Аккаунт не привязан. Отправьте /start КОД (код даёт владелец компании).",
+  reportOnlyOwner: "Месячный отчёт может отправить только владелец компании.",
+  reportSent: (period: string) => `Месячный отчёт за ${period} отправлен владельцам.`,
+  reportEmpty: "Владельцы не подключили Telegram — отчёт некому отправить.",
+  reportError: "Не удалось отправить отчёт. Попробуйте позже.",
   startHelp: "Отправьте: /start КОД (код даёт владелец компании).",
   codeBad: "Код не подходит или устарел. Попросите новый у владельца.",
   codeUsed: "Этот код уже использован.",
@@ -105,6 +147,26 @@ const uz: Dict = {
   out: "Chiqim",
   cancel: "Bekor qilish",
   choose: "Amalni tanlang:",
+  switchAccount: "Akkauntni almashtirish",
+  logoutBtn: "Chiqish",
+  cabinet: "Kabinet",
+  report: "Hisobot",
+  cabinetOpen: "Kabinetni ochish",
+  cabinetSent: "Kabinet havolasini yubordim. U 5 daqiqa amal qiladi va bir marta ochiladi.",
+  cabinetEmpty: "Havola yaratilmadi. Ilova manzilini sozlamalarda tekshiring.",
+  cabinetRate: "Juda tez-tez. Keyinroq urinib ko‘ring.",
+  whoamiTitle: "Joriy akkaunt",
+  switchTitle: "Akkauntni tanlang:",
+  switchOne: "Sizda bitta akkaunt bor. Yana qo‘shish uchun /start KOD yuboring.",
+  switchDone: (name: string, company: string, role: string) => `Siz ${name} sifatida kirdingiz, «${company}» kompaniyasi, rol: ${role}.`,
+  loggedIn: (name: string, company: string, role: string) => `Siz ${name} sifatida kirdingiz, «${company}» kompaniyasi, rol: ${role}.`,
+  logoutDone: "Joriy akkauntdan chiqdingiz.",
+  logoutRest: "Chiqdingiz. Boshqa akkauntlar qoldi — ularni /switch bilan tanlang.",
+  noAccounts: "Akkaunt ulanmagan. /start KOD yuboring (kodni kompaniya egasi beradi).",
+  reportOnlyOwner: "Oylik hisobotni faqat kompaniya egasi yubora oladi.",
+  reportSent: (period: string) => `${period} uchun oylik hisobot egalarga yuborildi.`,
+  reportEmpty: "Egalar Telegramni ulamagan — hisobotni yuboradigan joy yo‘q.",
+  reportError: "Hisobotni yuborib bo‘lmadi. Keyinroq urinib ko‘ring.",
   startHelp: "Yuboring: /start KOD (kodni kompaniya egasi beradi).",
   codeBad: "Kod mos emas yoki muddati o‘tgan. Egasidan yangisini so‘rang.",
   codeUsed: "Bu kod allaqachon ishlatilgan.",
@@ -152,8 +214,28 @@ const S: Record<Lang, Dict> = { ru, uz };
 const langOf = (user: { company: { language: string } }): Lang =>
   user.company.language === "uz" ? "uz" : "ru";
 
-const userOf = (id: number) =>
-  prisma.user.findUnique({ where: { telegramId: String(id) }, include: { company: true } });
+const ROLE_UZ: Record<string, string> = {
+  owner: "Egasi",
+  warehouse: "Omborchi",
+  manager: "Menejer",
+  production: "Ishlab chiqarish",
+};
+
+const roleName = (lang: Lang, role: string) =>
+  lang === "uz" ? (ROLE_UZ[role] ?? role) : (ROLE_LABEL[role] ?? role);
+
+// Аккаунт, под которым Telegram работает прямо сейчас.
+const userOf = (id: number) => activeUser(id);
+
+// Все аккаунты, привязанные к этому Telegram.
+const accountsOf = (id: number) => linksForTelegram(String(id));
+
+const whoamiText = (lang: Lang, user: { name: string; role: string; company: { name: string } }) =>
+  [
+    S[lang].whoamiTitle,
+    `${user.name}`,
+    `${user.company.name} · ${roleName(lang, user.role)}`,
+  ].join("\n");
 
 const canReceive = (role: string) => role === "owner" || role === "warehouse";
 const canIssue = (role: string) => ["owner", "warehouse", "production", "manager"].includes(role);
@@ -166,7 +248,10 @@ function menu(lang: Lang) {
     .text(s.stock, "m:stock").row()
     .text(s.in, "m:in")
     .text(s.out, "m:out").row()
-    .text(s.search, "m:find");
+    .text(s.search, "m:find").row()
+    .text(s.cabinet, "m:cabinet").row()
+    .text(s.switchAccount, "acc:list")
+    .text(s.logoutBtn, "acc:logout");
 }
 
 const mainMenu = (ctx: Context, text: string, lang: Lang) =>
@@ -352,71 +437,113 @@ function askQuantity(ctx: Context, lang: Lang, type: MoveType) {
   });
 }
 
+async function sendAccountList(
+  ctx: Context,
+  accounts: Awaited<ReturnType<typeof accountsOf>>,
+  lang: Lang,
+) {
+  const s = S[lang];
+  if (accounts.length === 0) return ctx.reply(s.noAccounts);
+  if (accounts.length === 1 && accounts[0].isActive) return ctx.reply(s.switchOne);
+
+  const kb = new InlineKeyboard();
+  for (const link of accounts) {
+    const label = `${link.user.company.name} · ${roleName(lang, link.user.role)}${link.isActive ? " ✓" : ""}`;
+    kb.text(cut(label, 62), `acc:${link.user.id}`).row();
+  }
+  kb.text(s.cancel, "m:cancel");
+  return ctx.reply(s.switchTitle, { reply_markup: kb });
+}
+
+async function sendCabinet(ctx: Context, user: NonNullable<Awaited<ReturnType<typeof userOf>>>) {
+  const lang = langOf(user);
+  const s = S[lang];
+  let url = "";
+  try {
+    const { token } = await createLoginToken(user.id, { redirectTo: "/dashboard" });
+    url = loginUrl(token);
+  } catch (error) {
+    if (error instanceof AppError) return ctx.reply(s.cabinetRate);
+    console.error("Не удалось создать ссылку входа:", error);
+    return ctx.reply(s.cabinetEmpty);
+  }
+  if (!url) return ctx.reply(s.cabinetEmpty);
+  return ctx.reply(s.cabinetSent, {
+    reply_markup: new InlineKeyboard().url(s.cabinetOpen, url),
+  });
+}
+
+async function logoutActive(ctx: Context) {
+  if (!ctx.from) return;
+  const user = await userOf(ctx.from.id);
+  const lang = user ? langOf(user) : "ru";
+  const rest = await unlinkActive(ctx.from.id);
+  await clearState(String(ctx.from.id));
+  if (rest > 0) {
+    await ctx.reply(S[lang].logoutRest);
+    return sendAccountList(ctx, await accountsOf(ctx.from.id), lang);
+  }
+  return ctx.reply(`${S[lang].logoutDone}\n\n${S[lang].startHelp}`);
+}
+
 bot.command("start", async (ctx) => {
   if (!ctx.from) return;
-  await clearState(String(ctx.from.id));
-  const known = await userOf(ctx.from.id);
+  const tgId = String(ctx.from.id);
+  await clearState(tgId);
   const code = String(ctx.match ?? "").trim().toLowerCase();
 
+  if (code) {
+    // 1) Код привязки Telegram к уже существующему аккаунту.
+    const bound = await consumeBindCode(code);
+    if (bound) {
+      const user = await activateLink(ctx.from.id, bound.id);
+      if (!user) return ctx.reply(S.ru.codeBad);
+      const lang = langOf(user);
+      return mainMenu(ctx, S[lang].loggedIn(user.name, user.company.name, roleName(lang, user.role)), lang);
+    }
+
+    // 2) Обычное приглашение нового сотрудника.
+    const invitation = await prisma.invitation.findUnique({ where: { code } });
+    if (!invitation || invitation.usedAt || invitation.expiresAt < new Date()) {
+      return ctx.reply(S.ru.codeBad);
+    }
+    const company = await prisma.company.findUnique({
+      where: { id: invitation.companyId },
+      select: { language: true },
+    });
+    const lang: Lang = company?.language === "uz" ? "uz" : "ru";
+
+    const created = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.invitation.updateMany({
+        where: { id: invitation.id, usedAt: null },
+        data: { usedAt: new Date() },
+      });
+      if (claimed.count !== 1) return null;
+      return tx.user.create({
+        data: {
+          companyId: invitation.companyId,
+          name: invitation.name,
+          role: invitation.role,
+        },
+        include: { company: true },
+      });
+    });
+    if (!created) return ctx.reply(S[lang].codeUsed);
+
+    const user = await activateLink(ctx.from.id, created.id);
+    if (!user) return ctx.reply(S[lang].codeBad);
+    return mainMenu(ctx, S[lang].loggedIn(user.name, user.company.name, roleName(lang, user.role)), lang);
+  }
+
+  const known = await userOf(ctx.from.id);
   if (known) {
     const lang = langOf(known);
-    return mainMenu(ctx, S[lang].hello(known.name), lang);
+    return mainMenu(ctx, whoamiText(lang, known), lang);
   }
 
-  if (!code) return ctx.reply(S.ru.startHelp);
-
-  // 1) Код привязки Telegram к уже существующему аккаунту.
-  const link = await prisma.telegramLink.findUnique({
-    where: { code },
-    include: { user: { include: { company: true } } },
-  });
-  if (link) {
-    if (link.expiresAt < new Date()) {
-      await prisma.telegramLink.delete({ where: { id: link.id } }).catch(() => undefined);
-      return ctx.reply(S.ru.linkExpired);
-    }
-    const lang: Lang = link.user.company.language === "uz" ? "uz" : "ru";
-    try {
-      await prisma.$transaction([
-        prisma.user.update({ where: { id: link.userId }, data: { telegramId: String(ctx.from.id) } }),
-        prisma.telegramLink.delete({ where: { id: link.id } }),
-      ]);
-    } catch {
-      return ctx.reply(S[lang].tgBusy);
-    }
-    const linked = await prisma.user.findUnique({ where: { id: link.userId }, include: { company: true } });
-    return mainMenu(ctx, S[lang].linked(linked?.name ?? "", linked?.company.name ?? ""), lang);
-  }
-
-  // 2) Обычное приглашение сотрудника.
-  const invitation = await prisma.invitation.findUnique({ where: { code } });
-  if (!invitation || invitation.usedAt || invitation.expiresAt < new Date()) {
-    return ctx.reply(S.ru.codeBad);
-  }
-  const company = await prisma.company.findUnique({
-    where: { id: invitation.companyId },
-    select: { language: true, name: true },
-  });
-  const lang: Lang = company?.language === "uz" ? "uz" : "ru";
-
-  const created = await prisma.$transaction(async (tx) => {
-    const claimed = await tx.invitation.updateMany({
-      where: { id: invitation.id, usedAt: null },
-      data: { usedAt: new Date() },
-    });
-    if (claimed.count !== 1) return null;
-    return tx.user.create({
-      data: {
-        companyId: invitation.companyId,
-        name: invitation.name,
-        role: invitation.role,
-        telegramId: String(ctx.from!.id),
-      },
-      include: { company: true },
-    });
-  });
-  if (!created) return ctx.reply(S[lang].codeUsed);
-  return mainMenu(ctx, S[lang].connected(created.name, company?.name ?? ""), lang);
+  const accounts = await accountsOf(ctx.from.id);
+  if (accounts.length > 0) return sendAccountList(ctx, accounts, langOf(accounts[0].user));
+  return ctx.reply(S.ru.startHelp);
 });
 
 bot.command(["menu", "help"], async (ctx) => {
@@ -459,6 +586,7 @@ bot.command(["find", "code", "kod", "qidir"], async (ctx) => {
     orderId: null,
     step: "find",
     type: canReceive(user.role) ? "IN" : "OUT",
+    userId: user.id,
   });
   return ctx.reply(s.searchPrompt, { reply_markup: new InlineKeyboard().text(s.cancel, "m:cancel") });
 });
@@ -469,6 +597,49 @@ bot.command(["cancel", "otmena", "bekor"], async (ctx) => {
   if (!user) return ctx.reply(S.ru.startHelp);
   const lang = langOf(user);
   return mainMenu(ctx, S[lang].choose, lang);
+});
+
+bot.command(["whoami", "account", "akkaunt"], async (ctx) => {
+  const user = ctx.from ? await userOf(ctx.from.id) : null;
+  if (!user) return ctx.reply(S.ru.startHelp);
+  const lang = langOf(user);
+  return mainMenu(ctx, whoamiText(lang, user), lang);
+});
+
+bot.command(["switch", "almashtirish"], async (ctx) => {
+  if (!ctx.from) return;
+  const accounts = await accountsOf(ctx.from.id);
+  const current = await userOf(ctx.from.id);
+  const lang = current ? langOf(current) : accounts[0] ? langOf(accounts[0].user) : "ru";
+  return sendAccountList(ctx, accounts, lang);
+});
+
+bot.command(["logout", "chiqish"], async (ctx) => {
+  return logoutActive(ctx);
+});
+
+bot.command(["cabinet", "kabinet"], async (ctx) => {
+  const user = ctx.from ? await userOf(ctx.from.id) : null;
+  if (!user) return ctx.reply(S.ru.startHelp);
+  return sendCabinet(ctx, user);
+});
+
+bot.command(["report", "hisobot"], async (ctx) => {
+  if (!ctx.from) return;
+  const user = await userOf(ctx.from.id);
+  if (!user) return ctx.reply(S.ru.startHelp);
+  const lang = langOf(user);
+  const s = S[lang];
+  if (user.role !== "owner") return ctx.reply(s.reportOnlyOwner);
+  try {
+    const result = await sendMonthlyReport(user.companyId, { manual: true });
+    if (!result.ok) return ctx.reply(s.reportError);
+    if (result.recipients === 0) return ctx.reply(s.reportEmpty);
+    return ctx.reply(s.reportSent(periodTitle(result.period)));
+  } catch (error) {
+    console.error("Не удалось отправить отчёт вручную:", error);
+    return ctx.reply(s.reportError);
+  }
 });
 
 bot.callbackQuery("noop", async (ctx) => {
@@ -518,8 +689,50 @@ bot.callbackQuery("m:find", async (ctx) => {
     orderId: null,
     step: "find",
     type: canReceive(user.role) ? "IN" : "OUT",
+    userId: user.id,
   });
   return ctx.reply(s.searchPrompt, { reply_markup: new InlineKeyboard().text(s.cancel, "m:cancel") });
+});
+
+bot.callbackQuery("m:cabinet", async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => undefined);
+  const user = await userOf(ctx.from.id);
+  if (!user) return ctx.reply(S.ru.startHelp);
+  return sendCabinet(ctx, user);
+});
+
+bot.callbackQuery("acc:list", async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => undefined);
+  const accounts = await accountsOf(ctx.from.id);
+  const current = await userOf(ctx.from.id);
+  const lang = current ? langOf(current) : accounts[0] ? langOf(accounts[0].user) : "ru";
+  return sendAccountList(ctx, accounts, lang);
+});
+
+bot.callbackQuery("acc:logout", async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => undefined);
+  return logoutActive(ctx);
+});
+
+bot.callbackQuery(/^acc:(?!list$|logout$)(.+)$/, async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => undefined);
+  if (!ctx.from) return;
+  const userId = ctx.match[1];
+  // Переключиться можно только на аккаунт, привязанный к этому Telegram.
+  const link = await prisma.telegramLink.findUnique({
+    where: { telegramId_userId: { telegramId: String(ctx.from.id), userId } },
+    include: { user: { include: { company: true } } },
+  });
+  if (!link) return ctx.reply(S.ru.noAccounts);
+  await clearState(String(ctx.from.id));
+  const user = await activateLink(ctx.from.id, userId);
+  if (!user) return ctx.reply(S.ru.noAccounts);
+  const lang = langOf(user);
+  return mainMenu(
+    ctx,
+    S[lang].switchDone(user.name, user.company.name, roleName(lang, user.role)),
+    lang,
+  );
 });
 
 bot.callbackQuery(/^f:(.+)$/, async (ctx) => {
@@ -556,7 +769,7 @@ bot.callbackQuery(/^s:(in|out)$/, async (ctx) => {
   if ((type === "IN" && !canReceive(user.role)) || (type === "OUT" && !canIssue(user.role))) {
     return ctx.reply(s.noAccess);
   }
-  await setState(String(ctx.from.id), { productId: "", orderId: null, step: "search", type });
+  await setState(String(ctx.from.id), { productId: "", orderId: null, step: "search", type, userId: user.id });
   return ctx.reply(s.searchPrompt, { reply_markup: new InlineKeyboard().text(s.cancel, "m:cancel") });
 });
 
@@ -589,7 +802,7 @@ bot.callbackQuery(/^p:(in|out):(.+)$/, async (ctx) => {
   if (!product) return ctx.reply(s.productGone);
 
   if (type === "IN") {
-    await setState(String(ctx.from.id), { productId: product.id, orderId: null, step: "qty", type });
+    await setState(String(ctx.from.id), { productId: product.id, orderId: null, step: "qty", type, userId: user.id });
     return askQuantity(ctx, lang, type);
   }
 
@@ -598,7 +811,7 @@ bot.callbackQuery(/^p:(in|out):(.+)$/, async (ctx) => {
     orderBy: { createdAt: "desc" },
     take: 20,
   });
-  await setState(String(ctx.from.id), { productId: product.id, orderId: null, step: "order", type });
+  await setState(String(ctx.from.id), { productId: product.id, orderId: null, step: "order", type, userId: user.id });
   const kb = new InlineKeyboard();
   for (const order of orders) {
     kb.text(cut(`№${order.number} — ${order.clientName}`), `o:${order.id}`).row();
@@ -649,6 +862,12 @@ bot.on("message:text", async (ctx) => {
     return showFindResults(ctx, user, text);
   }
 
+  // Аккаунт сменился: старое состояние к нему не относится.
+  if (st.userId !== user.id) {
+    await clearState(String(ctx.from.id));
+    return mainMenu(ctx, S[lang].startOver, lang);
+  }
+
   if ((st.type === "IN" && !canReceive(user.role)) || (st.type === "OUT" && !canIssue(user.role))) {
     await clearState(String(ctx.from.id));
     return ctx.reply(s.noAccess);
@@ -669,6 +888,7 @@ bot.on("message:text", async (ctx) => {
       type: st.type,
       quantity,
       orderId: st.orderId,
+      source: "bot",
     });
   } catch (error) {
     if (error instanceof AppError) return ctx.reply(`${error.message}. ${s.retry}`);
@@ -725,14 +945,17 @@ export async function deliverMorningReports() {
     where: { morningReport: true },
     include: {
       users: {
-        where: { role: "owner", telegramId: { not: null } },
-        select: { telegramId: true },
+        where: { role: "owner" },
+        select: { telegramLinks: { where: { isActive: true }, select: { telegramId: true } } },
       },
     },
   });
 
   for (const company of companies) {
-    if (company.users.length === 0) continue;
+    const recipients = company.users.flatMap((owner) =>
+      owner.telegramLinks.map((link) => link.telegramId),
+    );
+    if (recipients.length === 0) continue;
     const [hours, mins] = (company.reportTime || "09:00").split(":").map(Number);
     if (!Number.isFinite(hours) || !Number.isFinite(mins)) continue;
     if (minutes < hours * 60 + mins) continue;
@@ -791,9 +1014,7 @@ export async function deliverMorningReports() {
     if (site) lines.push("", site);
 
     const text = lines.join("\n");
-    const sent = await Promise.all(
-      company.users.map((owner) => sendTelegram(owner.telegramId, text)),
-    );
+    const sent = await Promise.all(recipients.map((chatId) => sendTelegram(chatId, text)));
     if (sent.some(Boolean)) {
       await prisma.company.update({ where: { id: company.id }, data: { lastReportAt: now } });
     }
