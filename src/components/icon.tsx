@@ -6,7 +6,7 @@ export type IconName =
   | "alert" | "send" | "building" | "chevronRight" | "chevronDown"
   | "arrowUp" | "arrowDown" | "check" | "x" | "clock" | "logout"
   | "calendar" | "tag" | "sparkles" | "shield" | "user" | "layers"
-  | "bell" | "globe" | "filter" | "link" | "archive";
+  | "bell" | "globe" | "filter" | "link" | "archive" | "menu";
 
 const paths: Record<IconName, React.ReactNode> = {
   grid: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>,
@@ -42,6 +42,7 @@ const paths: Record<IconName, React.ReactNode> = {
   filter: <path d="M22 3H2l8 9.5V19l4 2v-8.5L22 3Z" />,
   link: <><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5" /><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5" /></>,
   archive: <><rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8" /><path d="M10 12h4" /></>,
+  menu: <><path d="M4 7h16" /><path d="M4 12h16" /><path d="M4 17h16" /></>,
 };
 
 export function Icon({ name, size = 18, ...rest }: { name: IconName; size?: number } & SVGProps<SVGSVGElement>) {

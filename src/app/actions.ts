@@ -30,6 +30,11 @@ const allow = (role: string, roles: string[]) => {
   if (!roles.includes(role)) throw new AppError("Нет доступа к этому действию");
 };
 
+// Гостевой демо-доступ: можно смотреть, но не менять данные.
+const denyDemo = (role: string) => {
+  if (role === "viewer") throw new AppError("Демо-режим: изменения недоступны");
+};
+
 const asInt = (value: string, fallback: number) => {
   const n = Number(value || fallback);
   return Number.isSafeInteger(n) ? n : NaN;
@@ -50,7 +55,7 @@ export async function registerAction(f: FormData) {
     });
     const u = c.users[0];
     await setSession({ id: u.id, companyId: c.id, role: u.role, name: u.name });
-  }, "/");
+  }, "/dashboard");
 }
 
 export async function loginAction(f: FormData) {
@@ -68,12 +73,24 @@ export async function loginAction(f: FormData) {
     }
     clearAttempts(key);
     await setSession({ id: user.id, companyId: user.companyId, role: user.role, name: user.name });
-  }, "/");
+  }, "/dashboard");
 }
 
 export async function logoutAction() {
   await clearSession();
-  redirect("/login");
+  redirect("/");
+}
+
+// Вход в общую демо-компанию. Роль viewer даёт доступ только на просмотр.
+export async function demoLoginAction() {
+  const phone = process.env.DEMO_PHONE || "+998900000000";
+  const user = await prisma.user.findFirst({
+    where: { phone: { in: phoneVariants(phone) } },
+    select: { id: true, companyId: true, name: true },
+  });
+  if (!user) redirect(`/login?e=${encodeURIComponent("Демо-компания недоступна. Попробуйте регистрацию")}`);
+  await setSession({ id: user.id, companyId: user.companyId, role: "viewer", name: user.name });
+  redirect("/dashboard");
 }
 
 async function move(type: "IN" | "OUT", f: FormData) {
@@ -249,6 +266,7 @@ export async function updateCompanyAction(f: FormData) {
 
 export async function updateProfileAction(f: FormData) {
   const u = await need();
+  denyDemo(u.role);
   return run("/settings", async () => {
     const name = t(f, "name");
     const phoneRaw = t(f, "phone");
@@ -267,6 +285,7 @@ export async function updateProfileAction(f: FormData) {
 
 export async function changePasswordAction(f: FormData) {
   const u = await need();
+  denyDemo(u.role);
   return run("/settings", async () => {
     const current = t(f, "current");
     const next = t(f, "next");
@@ -283,6 +302,7 @@ export async function changePasswordAction(f: FormData) {
 
 export async function linkTelegramAction() {
   const u = await need();
+  if (u.role === "viewer") redirect(`/settings?e=${encodeURIComponent("Демо-режим: изменения недоступны")}`);
   const user = await prisma.user.findUnique({ where: { id: u.id }, select: { telegramId: true } });
   if (!user) redirect(`/settings?e=${encodeURIComponent("Пользователь не найден")}`);
   if (user.telegramId) redirect(`/settings?e=${encodeURIComponent("Telegram уже привязан")}`);
@@ -297,6 +317,7 @@ export async function linkTelegramAction() {
 
 export async function unlinkTelegramAction(f: FormData) {
   const u = await need();
+  denyDemo(u.role);
   const back = safeBack(t(f, "back"), "/staff");
   return run(back, async () => {
     const id = t(f, "userId") || u.id;

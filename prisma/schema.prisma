@@ -119,3 +119,4 @@ model TelegramState {
   data       String
   updatedAt  DateTime @updatedAt
 }
+

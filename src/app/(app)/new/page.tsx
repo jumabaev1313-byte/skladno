@@ -100,7 +100,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                     <Icon name={type === "in" ? "arrowDown" : "arrowUp"} size={17} />
                     Записать {type === "in" ? "приход" : "расход"}
                   </button>
-                  <Link href="/" className="btn btn-lg">Отмена</Link>
+                  <Link href="/dashboard" className="btn btn-lg">Отмена</Link>
                 </div>
               </form>
             )}

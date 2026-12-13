@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export default async function Page({ searchParams }: { searchParams: SP }) {
   const u = await me();
-  if (u) redirect("/");
+  if (u) redirect("/dashboard");
 
   return (
     <div className="auth-wrap">

@@ -8,7 +8,7 @@ import { logoutAction } from "@/app/actions";
 type NavItem = { href: string; label: string; icon: IconName; badge?: number };
 
 const MAIN: NavItem[] = [
-  { href: "/", label: "Обзор", icon: "grid" },
+  { href: "/dashboard", label: "Обзор", icon: "grid" },
   { href: "/products", label: "Товары и остатки", icon: "box" },
   { href: "/movements", label: "Движения", icon: "swap" },
   { href: "/orders", label: "Заказы", icon: "orders" },
@@ -22,7 +22,7 @@ const FOOT: NavItem[] = [
 ];
 
 const TITLES: Record<string, string> = {
-  "/": "Обзор",
+  "/dashboard": "Обзор",
   "/products": "Товары и остатки",
   "/movements": "Движения",
   "/orders": "Заказы",
@@ -40,7 +40,7 @@ function sectionTitle(pathname: string) {
 }
 
 function isActive(href: string, pathname: string) {
-  return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(href + "/");
+  return href === "/dashboard" ? pathname === "/dashboard" : pathname === href || pathname.startsWith(href + "/");
 }
 
 export function AppShell({
@@ -57,17 +57,19 @@ export function AppShell({
   const pathname = usePathname();
   const title = sectionTitle(pathname);
   const initial = (user.name || "?").trim().charAt(0).toUpperCase();
-  const roleLabel = user.role === "owner" ? "Кабинет владельца" : user.role === "warehouse" ? "Кладовщик" : user.role === "manager" ? "Менеджер" : "Производство";
+  const isDemo = user.role === "viewer";
+  const roleLabel = isDemo ? "Демо-доступ" : user.role === "owner" ? "Кабинет владельца" : user.role === "warehouse" ? "Кладовщик" : user.role === "manager" ? "Менеджер" : "Производство";
 
-  const exportKind =
-    pathname === "/products" ? "products" : pathname === "/movements" || pathname === "/reports" ? "movements" : pathname === "/orders" ? "orders" : null;
+  const exportKind = isDemo
+    ? null
+    : pathname === "/products" ? "products" : pathname === "/movements" || pathname === "/reports" ? "movements" : pathname === "/orders" ? "orders" : null;
 
   const nav = MAIN.map((i) => (i.href === "/products" && lowCount > 0 ? { ...i, badge: lowCount } : i));
 
   return (
     <div className="app">
       <aside className="sidebar">
-        <Link href="/" className="brand">
+        <Link href="/dashboard" className="brand">
           <span className="brand-mark"><Icon name="box" size={20} /></span>
           <span>
             <span className="brand-name">складно</span>
@@ -111,7 +113,7 @@ export function AppShell({
             <span className="avatar">{initial}</span>
             <span style={{ minWidth: 0 }}>
               <b className="truncate">{roleLabel}</b>
-              <small>{user.role === "owner" ? "Полный доступ" : "Рабочий доступ"}</small>
+              <small>{isDemo ? "Только просмотр" : user.role === "owner" ? "Полный доступ" : "Рабочий доступ"}</small>
             </span>
             <form action={logoutAction}>
               <button className="icon-btn" title="Выйти" aria-label="Выйти"><Icon name="logout" size={17} /></button>
@@ -128,16 +130,21 @@ export function AppShell({
             <b>{title}</b>
           </div>
           <div className="top-actions">
+            {isDemo && (
+              <span className="badge info" title="Изменения в демо-режиме недоступны">Демо-режим</span>
+            )}
             {exportKind && (
               <a className="btn" href={`/api/export/${exportKind}`} title="Экспорт в Excel">
                 <Icon name="download" size={16} />
                 <span>Экспорт в Excel</span>
               </a>
             )}
-            <Link href="/new" className="btn btn-primary" title="Новая операция">
-              <Icon name="plus" size={16} />
-              <span>Новая операция</span>
-            </Link>
+            {!isDemo && (
+              <Link href="/new" className="btn btn-primary" title="Новая операция">
+                <Icon name="plus" size={16} />
+                <span>Новая операция</span>
+              </Link>
+            )}
             <form action={logoutAction} className="mobile-only">
               <button className="icon-btn" title="Выйти" aria-label="Выйти"><Icon name="logout" size={18} /></button>
             </form>
