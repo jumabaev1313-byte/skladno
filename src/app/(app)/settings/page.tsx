@@ -126,7 +126,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                 <div className="form-row">
                   <div className="field">
                     <label>День месяца</label>
-                    <select className="select" name="reportDay" defaultValue={String(company.reportDay)} disabled={!owner}>
+                    <select className="select" name="reportDay" defaultValue={company.reportDay === 0 ? "last" : String(company.reportDay)} disabled={!owner}>
                       {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
                         <option key={d} value={d}>{d}</option>
                       ))}
@@ -140,7 +140,8 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                 </div>
                 <p className="small muted">
                   В отчёт входят движения за прошлый полный месяц и остатки на день отправки.
-                  Проверка запускается раз в сутки, поэтому отчёт может прийти позже выбранного часа.
+                  Проверка идёт регулярно (на бесплатном Vercel — раз в сутки, через GitHub Actions —
+                  каждые 5 минут), поэтому отчёт может прийти чуть позже выбранного часа.
                   Если день пропущен, он отправится при следующей проверке.
                 </p>
                 <div><button className="btn btn-primary" disabled={!owner}>Сохранить отчёт</button></div>

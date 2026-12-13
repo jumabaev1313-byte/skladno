@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import { execSync } from "node:child_process";
-import { PrismaClient } from "@prisma/client";
 import { usesPostgres, writePostgresSchema } from "./prisma-schema.mjs";
 
 // Переносит старые привязки Telegram в новую таблицу аккаунтов TelegramLink.
@@ -8,9 +7,10 @@ import { usesPostgres, writePostgresSchema } from "./prisma-schema.mjs";
 // Запуск: node --env-file=.env scripts/migrate-telegram-links.mjs
 // Neon:   node scripts/migrate-telegram-links.mjs --neon
 
-function loadEnv(file) {
+function loadEnv(file, override = false) {
   if (!fs.existsSync(file)) return;
-  for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
+  const text = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+  for (const line of text.split(/\r?\n/)) {
     const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
     if (!match) continue;
     let value = match[2].trim();
@@ -20,22 +20,32 @@ function loadEnv(file) {
     ) {
       value = value.slice(1, -1);
     }
-    if (!process.env[match[1]]) process.env[match[1]] = value;
+    if (override || !process.env[match[1]]) process.env[match[1]] = value;
   }
 }
 
 const neon = process.argv.includes("--neon");
-loadEnv(neon ? ".env.neon" : ".env");
+// Для --neon значения из .env.neon важнее локального .env.
+loadEnv(neon ? ".env.neon" : ".env", neon);
 
 if (!process.env.DATABASE_URL) {
   console.error("Не задан DATABASE_URL");
   process.exit(1);
 }
-if (neon && !usesPostgres()) {
+const postgres = usesPostgres();
+if (neon && !postgres) {
   console.error("Для --neon нужен DATABASE_URL от Neon в .env.neon");
   process.exit(1);
 }
 
+// Prisma Client генерируется под конкретную базу. Для Neon сначала
+// генерируем PostgreSQL-клиент, иначе клиент от SQLite не подключится.
+if (postgres) {
+  console.log("Генерирую PostgreSQL-клиент Prisma…");
+  execSync(`npx prisma generate --schema "${writePostgresSchema()}"`, { stdio: "inherit" });
+}
+
+const { PrismaClient } = await import("@prisma/client");
 const prisma = new PrismaClient();
 
 // 1. До обновления схемы запоминаем реальные привязки пользователей.
@@ -49,25 +59,33 @@ const pairs = users.filter((u) => u.telegramId);
 
 // 2. Считаем старые коды привязки. На чистой базе таблицы может не быть.
 //    Старая таблица содержит колонку code — именно её и удаляем перед сменой схемы.
-let oldCodes = 0;
-let oldTable = false;
-try {
-  const rows = await prisma.$queryRawUnsafe('SELECT COUNT(*) AS c FROM "TelegramLink"');
-  oldCodes = Number(rows[0]?.c ?? 0);
+//    В SQLite отсутствующий в двойных кавычках столбец читается как строка,
+//    поэтому проверяем список колонок, а не SELECT.
+async function hasCodeColumn(client) {
   try {
-    await prisma.$queryRawUnsafe('SELECT "code" FROM "TelegramLink" LIMIT 1');
-    oldTable = true;
+    if (postgres) {
+      const rows = await client.$queryRawUnsafe(
+        `SELECT column_name FROM information_schema.columns WHERE table_name = 'TelegramLink' AND column_name = 'code'`,
+      );
+      return rows.length > 0;
+    }
+    const rows = await client.$queryRawUnsafe('PRAGMA table_info("TelegramLink")');
+    return rows.some((row) => row.name === "code");
   } catch {
-    oldTable = false;
+    return false;
   }
-} catch {
-  oldCodes = 0;
 }
 
-// Старые коды одноразовые (15 минут) — их можно удалить.
-if (oldTable && oldCodes > 0) {
-  await prisma.$executeRawUnsafe('DELETE FROM "TelegramLink"');
-  console.log(`Удаляю старые коды привязки: ${oldCodes}`);
+let oldCodes = 0;
+const oldTable = await hasCodeColumn(prisma);
+if (oldTable) {
+  const rows = await prisma.$queryRawUnsafe('SELECT COUNT(*) AS c FROM "TelegramLink"');
+  oldCodes = Number(rows[0]?.c ?? 0);
+  // Старые коды одноразовые (15 минут) — их можно удалить.
+  if (oldCodes > 0) {
+    await prisma.$executeRawUnsafe('DELETE FROM "TelegramLink"');
+    console.log(`Удаляю старые коды привязки: ${oldCodes}`);
+  }
 }
 
 await prisma.$disconnect();
@@ -76,7 +94,7 @@ console.log(`Пользователей с telegramId: ${pairs.length}`);
 console.log(`Старых кодов привязки в TelegramLink: ${oldCodes}`);
 
 // 3. Обновляем схему. Старые коды и колонки удаляются.
-const schemaFlag = usesPostgres() ? `--schema "${writePostgresSchema()}"` : "";
+const schemaFlag = postgres ? `--schema "${writePostgresSchema()}"` : "";
 console.log("Обновляю схему базы…");
 execSync(`npx prisma db push ${schemaFlag} --accept-data-loss --skip-generate`, {
   stdio: "inherit",
@@ -115,5 +133,18 @@ for (const user of pairs) {
 if (missing.length > 0) {
   console.error("\nСверка не сошлась. Не удаляйте User.telegramId.");
   process.exit(1);
+}
+
+// 6. Возвращаем локальный SQLite-клиент, чтобы обычные команды работали.
+//    На Windows файл движка может быть занят текущим процессом — тогда
+//    команду нужно выполнить вручную после выхода.
+if (postgres) {
+  console.log("\nПерегенерирую локальный SQLite-клиент…");
+  try {
+    execSync("npx prisma generate", { stdio: "inherit" });
+  } catch {
+    console.log("Не удалось перегенерировать клиент в этом процессе.");
+    console.log("Выполните вручную: npx prisma generate");
+  }
 }
 console.log("\nГотово: все реальные привязки перенесены.");

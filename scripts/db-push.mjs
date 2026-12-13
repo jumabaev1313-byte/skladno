@@ -4,7 +4,8 @@ import { writePostgresSchema } from "./prisma-schema.mjs";
 
 function loadEnv(file) {
   if (!fs.existsSync(file)) return;
-  for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
+  const text = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+  for (const line of text.split(/\r?\n/)) {
     const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
     if (!match) continue;
     let value = match[2].trim();
