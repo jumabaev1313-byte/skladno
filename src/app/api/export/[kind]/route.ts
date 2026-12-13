@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { me } from "@/lib/session";
 import {
-  asPeriod, fmtDate, fmtDateShort, fmtTime, isLow, periodStart,
+  asPeriod, fmtDate, fmtDateShort, fmtTime, isLow, periodStart, purchaseTarget,
   STATUS_LABEL, toCsv,
 } from "@/lib/format";
 
@@ -23,13 +23,39 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
       orderBy: { name: "asc" },
     });
     rows = [
-      ["Наименование", "Код", "Категория", "Ед. изм.", "Остаток", "Минимум", "Статус"],
+      ["Наименование", "Код", "Категория", "Ед. изм.", "Остаток", "Минимум", "Закупка", "Продажа", "Стоимость остатка", "Статус"],
       ...products.map((p) => {
         const qty = p.stock?.quantity ?? 0;
-        return [p.name, p.code ?? "", p.category ?? "Другое", p.unit, qty, p.minStock, isLow(qty, p.minStock) ? "Ниже минимума" : "В наличии"];
+        return [
+          p.name, p.code ?? "", p.category ?? "Другое", p.unit, qty, p.minStock,
+          p.purchasePrice ?? "", p.salePrice ?? "", qty * (p.purchasePrice ?? 0),
+          isLow(qty, p.minStock) ? "Ниже минимума" : "В наличии",
+        ];
       }),
     ];
     name = "tovary";
+  } else if (kind === "purchases") {
+    const products = await prisma.product.findMany({
+      where: { companyId: u.companyId, isArchived: false },
+      include: { stock: true },
+      orderBy: { name: "asc" },
+    });
+    rows = [
+      ["Наименование", "Код", "Ед. изм.", "Остаток", "Минимум", "Целевой запас", "Докупить", "Цена закупки", "Сумма"],
+      ...products
+        .map((p) => {
+          const qty = p.stock?.quantity ?? 0;
+          const target = purchaseTarget(p);
+          const recommended = Math.max(target - qty, 1);
+          return { p, qty, target, recommended };
+        })
+        .filter((r) => isLow(r.qty, r.p.minStock))
+        .map((r) => [
+          r.p.name, r.p.code ?? "", r.p.unit, r.qty, r.p.minStock, r.target,
+          r.recommended, r.p.purchasePrice ?? "", r.recommended * (r.p.purchasePrice ?? 0),
+        ]),
+    ];
+    name = "zakupki";
   } else if (kind === "orders") {
     const orders = await prisma.order.findMany({
       where: { companyId: u.companyId },

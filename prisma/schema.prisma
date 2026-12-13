@@ -14,6 +14,9 @@ model Company {
   morningReport Boolean    @default(true)
   reportTime    String     @default("09:00")
   lastReportAt  DateTime?
+  // План месяца в деньгах (сум). 0 — план не задан.
+  planInMonth   Int        @default(0)
+  planOutMonth  Int        @default(0)
   users         User[]
   products      Product[]
   orders        Order[]
@@ -42,6 +45,11 @@ model Product {
   category   String?
   unit       String     @default("шт.")
   minStock   Int        @default(0)
+  // Целевой запас для списка закупок. null — берём минимум × 2.
+  targetStock    Int?
+  // Цены в сумах за единицу. null — цена не указана.
+  purchasePrice  Int?
+  salePrice      Int?
   isArchived Boolean    @default(false)
   company    Company    @relation(fields: [companyId], references: [id])
   stock      Stock?

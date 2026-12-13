@@ -54,6 +54,35 @@ export const ordersWord = (n: number) => `${n} ${plural(n, ["заказ", "за�
 export const movesWord = (n: number) => `${n} ${plural(n, ["движение", "движения", "движений"])}`;
 export const workersWord = (n: number) => `${n} ${plural(n, ["сотрудник", "сотрудника", "сотрудников"])}`;
 export const productsWord = (n: number) => `${n} ${plural(n, ["товар", "товара", "товаров"])}`;
+export const picksWord = (n: number) => `${n} ${plural(n, ["позиция", "позиции", "позиций"])}`;
+
+const nf = new Intl.NumberFormat("ru-RU");
+
+// Деньги храним в сумах целыми числами. Так проще считать и не терять копейки.
+export function fmtMoney(n: number | null | undefined) {
+  return `${nf.format(Math.round(n || 0))} сум`;
+}
+
+export function fmtMoneyShort(n: number | null | undefined) {
+  const v = Math.round(n || 0);
+  if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} млрд`;
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, "")} млн`;
+  if (v >= 10_000) return `${Math.round(v / 1_000)} тыс`;
+  return nf.format(v);
+}
+
+export function monthStart(d = new Date()) {
+  const date = new Date(d);
+  date.setHours(0, 0, 0, 0);
+  date.setDate(1);
+  return date;
+}
+
+// Сколько докупить, чтобы поднять остаток до целевого запаса.
+export function purchaseTarget(p: { minStock: number; targetStock?: number | null }) {
+  const target = p.targetStock && p.targetStock > p.minStock ? p.targetStock : p.minStock * 2;
+  return Math.max(target, p.minStock, 1);
+}
 
 export const ROLE_LABEL: Record<string, string> = {
   owner: "Владелец",

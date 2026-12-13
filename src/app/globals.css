@@ -312,6 +312,30 @@ details.panel .panel-body { padding: 0 20px 20px; }
 
 .kpi-mini { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 
+.step-num {
+  width: 28px; height: 28px; border-radius: 50%; flex: none;
+  display: grid; place-items: center; font-size: 12.5px; font-weight: 700;
+  background: var(--green-100); color: var(--green);
+}
+.check-line { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); cursor: pointer; }
+.check-line input { width: 16px; height: 16px; accent-color: var(--green); }
+
+.onboard { border-color: var(--green-100); background: linear-gradient(170deg, #f6fbf8, #fff 55%); }
+.onboard-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+.onboard-step {
+  display: flex; gap: 10px; align-items: flex-start;
+  border: 1px solid var(--line); border-radius: 11px; padding: 12px; background: #fff;
+}
+.onboard-step.done { background: var(--green-50); border-color: var(--green-100); }
+.onboard-step .mark {
+  width: 24px; height: 24px; border-radius: 50%; flex: none;
+  display: grid; place-items: center; background: #eef0ec; color: var(--muted);
+}
+.onboard-step.done .mark { background: var(--green); color: #fff; }
+.onboard-step b { display: block; font-size: 13px; }
+.onboard-step small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+@media (max-width: 720px) { .onboard-steps { grid-template-columns: 1fr; } }
+
 .promo {
   position: relative; overflow: hidden;
   background: linear-gradient(155deg, #1b6a4f 0%, #124c39 60%, #0f4332 100%);

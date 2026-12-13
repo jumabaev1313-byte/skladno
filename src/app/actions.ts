@@ -40,6 +40,14 @@ const asInt = (value: string, fallback: number) => {
   return Number.isSafeInteger(n) ? n : NaN;
 };
 
+// Деньги принимаем как «1 500 000», «1500000 сум» и т. п. — оставляем только цифры.
+const asMoney = (value: string) => {
+  const digits = value.replace(/[^\d]/g, "");
+  if (!digits) return 0;
+  const n = Number(digits);
+  return Number.isSafeInteger(n) ? n : NaN;
+};
+
 export async function registerAction(f: FormData) {
   return run("/register", async () => {
     const company = t(f, "company"), name = t(f, "name"), phoneRaw = t(f, "phone"), pw = t(f, "password");
@@ -136,7 +144,19 @@ export async function addProductAction(f: FormData) {
     const category = t(f, "category") || null;
     const initial = asInt(t(f, "initial") || "0", 0);
     if (!Number.isFinite(initial) || initial < 0) throw new AppError("Начальный остаток — целое число, не меньше 0");
-    const p = await prisma.product.create({ data: { companyId: u.companyId, name, code, category, unit, minStock: min } });
+    const target = asInt(t(f, "targetStock") || "0", 0);
+    if (!Number.isFinite(target) || target < 0) throw new AppError("Целевой запас — целое число, не меньше 0");
+    const purchasePrice = asMoney(t(f, "purchasePrice")), salePrice = asMoney(t(f, "salePrice"));
+    if (!Number.isFinite(purchasePrice) || !Number.isFinite(salePrice))
+      throw new AppError("Цены должны быть целыми числами в сумах");
+    const p = await prisma.product.create({
+      data: {
+        companyId: u.companyId, name, code, category, unit, minStock: min,
+        targetStock: target > 0 ? target : null,
+        purchasePrice: purchasePrice > 0 ? purchasePrice : null,
+        salePrice: salePrice > 0 ? salePrice : null,
+      },
+    });
     if (initial > 0) {
       await addMovement({ companyId: u.companyId, userId: u.id, productId: p.id, type: "IN", quantity: initial, note: "Начальный остаток" });
     }
@@ -154,9 +174,19 @@ export async function updateProductAction(f: FormData) {
     if (!name || !Number.isFinite(min) || min < 0)
       throw new AppError("Укажите название и минимальный остаток (целое число, не меньше 0)");
     const unit = t(f, "unit") || "шт.";
+    const target = asInt(t(f, "targetStock") || "0", 0);
+    if (!Number.isFinite(target) || target < 0) throw new AppError("Целевой запас — целое число, не меньше 0");
+    const purchasePrice = asMoney(t(f, "purchasePrice")), salePrice = asMoney(t(f, "salePrice"));
+    if (!Number.isFinite(purchasePrice) || !Number.isFinite(salePrice))
+      throw new AppError("Цены должны быть целыми числами в сумах");
     const r = await prisma.product.updateMany({
       where: { id, companyId: u.companyId },
-      data: { name, code: t(f, "code") || null, category: t(f, "category") || null, unit, minStock: min },
+      data: {
+        name, code: t(f, "code") || null, category: t(f, "category") || null, unit, minStock: min,
+        targetStock: target > 0 ? target : null,
+        purchasePrice: purchasePrice > 0 ? purchasePrice : null,
+        salePrice: salePrice > 0 ? salePrice : null,
+      },
     });
     if (r.count !== 1) throw new AppError("Товар не найден");
   }, `${back}?ok=${encodeURIComponent("Товар обновлён")}`);
@@ -362,4 +392,95 @@ export async function updatePrefsAction(f: FormData) {
     const reportTime = /^\d{2}:\d{2}$/.test(t(f, "reportTime")) ? t(f, "reportTime") : "09:00";
     await prisma.company.update({ where: { id: u.companyId }, data: { language, morningReport, reportTime } });
   }, "/settings?ok=" + encodeURIComponent("Настройки сохранены"));
+}
+
+// План месяца в деньгах: владелец задаёт ориентир, отчёт показывает факт.
+export async function updatePlanAction(f: FormData) {
+  const u = await need();
+  return run("/reports", async () => {
+    allow(u.role, ["owner"]);
+    denyDemo(u.role);
+    const planIn = asMoney(t(f, "planIn")), planOut = asMoney(t(f, "planOut"));
+    if (!Number.isFinite(planIn) || !Number.isFinite(planOut))
+      throw new AppError("План должен быть целым числом в сумах");
+    await prisma.company.update({ where: { id: u.companyId }, data: { planInMonth: planIn, planOutMonth: planOut } });
+  }, "/reports?ok=" + encodeURIComponent("План месяца сохранён"));
+}
+
+export type ImportRowInput = {
+  name: string;
+  stock: number;
+  minStock: number;
+  purchasePrice: number;
+  line?: number;
+};
+
+export type ImportOutcome = {
+  created: number;
+  stocked: number;
+  errors: { row: number; message: string }[];
+};
+
+const IMPORT_LIMIT = 500;
+
+// Импорт товаров из Excel/CSV. Остаток создаётся приходным движением,
+// чтобы правило «остаток = приходы − расходы» не нарушалось.
+export async function importProductsAction(payload: ImportRowInput[]): Promise<ImportOutcome> {
+  const u = await need();
+  const errors: ImportOutcome["errors"] = [];
+  if (u.role === "viewer") return { created: 0, stocked: 0, errors: [{ row: 0, message: "Демо-режим: изменения недоступны" }] };
+  if (u.role !== "owner" && u.role !== "warehouse")
+    return { created: 0, stocked: 0, errors: [{ row: 0, message: "Импорт доступен владельцу и кладовщику" }] };
+
+  const rows = Array.isArray(payload) ? payload : [];
+  if (rows.length === 0) return { created: 0, stocked: 0, errors: [{ row: 0, message: "Нет строк для импорта" }] };
+  if (rows.length > IMPORT_LIMIT)
+    return { created: 0, stocked: 0, errors: [{ row: 0, message: `За один раз можно импортировать не больше ${IMPORT_LIMIT} товаров` }] };
+
+  const existing = await prisma.product.findMany({ where: { companyId: u.companyId }, select: { name: true } });
+  const names = new Set(existing.map((p) => p.name.trim().toLowerCase()));
+  let created = 0;
+  let stocked = 0;
+
+  for (let i = 0; i < rows.length; i++) {
+    const line = Number(rows[i]?.line) || i + 1;
+    const name = String(rows[i]?.name ?? "").trim();
+    const stock = Number(rows[i]?.stock);
+    const minStock = Number(rows[i]?.minStock);
+    const purchasePrice = Number(rows[i]?.purchasePrice);
+
+    if (!name || name.length > 120) { errors.push({ row: line, message: "Пустое или слишком длинное название" }); continue; }
+    if (names.has(name.toLowerCase())) { errors.push({ row: line, message: `Товар «${name}» уже есть в базе` }); continue; }
+    if (!Number.isSafeInteger(stock) || stock < 0) { errors.push({ row: line, message: "Остаток должен быть целым числом ≥ 0" }); continue; }
+    if (!Number.isSafeInteger(minStock) || minStock < 0) { errors.push({ row: line, message: "Минимум должен быть целым числом ≥ 0" }); continue; }
+    if (!Number.isSafeInteger(purchasePrice) || purchasePrice < 0) { errors.push({ row: line, message: "Цена должна быть целым числом ≥ 0" }); continue; }
+
+    try {
+      const p = await prisma.product.create({
+        data: {
+          companyId: u.companyId,
+          name,
+          minStock,
+          purchasePrice: purchasePrice > 0 ? purchasePrice : null,
+        },
+      });
+      names.add(name.toLowerCase());
+      created += 1;
+      if (stock > 0) {
+        await addMovement({
+          companyId: u.companyId,
+          userId: u.id,
+          productId: p.id,
+          type: "IN",
+          quantity: stock,
+          note: "Импорт из Excel",
+        });
+        stocked += 1;
+      }
+    } catch (e) {
+      errors.push({ row: line, message: e instanceof AppError ? e.message : "Не удалось сохранить строку" });
+    }
+  }
+
+  return { created, stocked, errors };
 }

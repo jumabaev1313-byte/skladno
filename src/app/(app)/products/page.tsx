@@ -5,7 +5,7 @@ import { addProductAction } from "@/app/actions";
 import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
 import { Badge, Empty, Notice, PageHead } from "@/components/ui";
-import { isLow, productsWord, str } from "@/lib/format";
+import { fmtMoney, isLow, productsWord, str } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -58,6 +58,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   return (
     <>
       <PageHead title={showArchived ? "Архив товаров" : "Товары и остатки"} subtitle="Все материалы, актуальные остатки и пороги закупки — в одном месте.">
+        <Link href="/products/import" className="btn"><Icon name="download" size={16} /> Импорт из Excel</Link>
         <a href="#add" className="btn btn-primary"><Icon name="plus" size={16} /> Добавить товар</a>
         <a href={exportHref} className="btn"><Icon name="download" size={16} /> Экспорт</a>
       </PageHead>
@@ -107,7 +108,16 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
             title={showArchived ? "Архив пуст" : all.length ? "Ничего не найдено" : "Товаров пока нет"}
             text={showArchived ? "Сюда попадают товары, снятые с работы." : all.length ? "Измените запрос или выберите другую категорию." : "Добавьте первый товар — остаток можно ввести сразу."}
             icon={showArchived ? "archive" : "box"}
-            action={showArchived ? <Link href="/products" className="btn">Вернуться к товарам</Link> : <a href="#add" className="btn btn-primary">Добавить товар</a>}
+            action={
+              showArchived ? (
+                <Link href="/products" className="btn">Вернуться к товарам</Link>
+              ) : all.length ? null : (
+                <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
+                  <a href="#add" className="btn btn-primary">Добавить товар</a>
+                  <Link href="/products/import" className="btn">Импортировать из Excel</Link>
+                </div>
+              )
+            }
           />
         ) : (
           <>
@@ -121,6 +131,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                     <th>Ед. изм.</th>
                     <th className="right">Остаток</th>
                     <th className="right">Минимум</th>
+                    <th className="right">Сумма</th>
                     <th>Статус</th>
                   </tr>
                 </thead>
@@ -136,6 +147,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                         <td className="muted">{p.unit}</td>
                         <td className={`right num strong`} style={low ? { color: "var(--amber)" } : undefined}>{qty}</td>
                         <td className="right num muted">{p.minStock}</td>
+                        <td className="right num">{p.purchasePrice ? fmtMoney(qty * p.purchasePrice) : <span className="muted">—</span>}</td>
                         <td>
                           {p.isArchived ? <Badge tone="neutral"><span className="dot" />Архив</Badge> : low ? <Badge tone="warn"><span className="dot" />Ниже минимума</Badge> : <Badge tone="success"><span className="dot" />В наличии</Badge>}
                         </td>
@@ -188,9 +200,23 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               <label>Начальный остаток</label>
               <input className="input" name="initial" type="number" min="0" step="1" placeholder="0" />
             </div>
+            <div className="form-row three">
+              <div className="field">
+                <label>Целевой запас</label>
+                <input className="input" name="targetStock" type="number" min="0" step="1" placeholder="Например, 100" />
+              </div>
+              <div className="field">
+                <label>Цена закупки, сум</label>
+                <input className="input" name="purchasePrice" inputMode="numeric" placeholder="45000" />
+              </div>
+              <div className="field">
+                <label>Цена продажи, сум</label>
+                <input className="input" name="salePrice" inputMode="numeric" placeholder="60000" />
+              </div>
+            </div>
             <div className="notice" style={{ maxWidth: 620 }}>
               <Icon name="alert" size={16} className="ico" />
-              <div>Если указать начальный остаток, автоматически создастся приход с пометкой «Начальный остаток».</div>
+              <div>Если указать начальный остаток, автоматически создастся приход с пометкой «Начальный остаток». Цена нужна для стоимости остатка и плана закупок.</div>
             </div>
             <div><button className="btn btn-primary">Добавить товар</button></div>
           </form>

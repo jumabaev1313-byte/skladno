@@ -6,7 +6,7 @@ import { archiveProductAction, updateProductAction } from "@/app/actions";
 import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
 import { Badge, Empty, Notice, PageHead } from "@/components/ui";
-import { fmtDateTime, isLow, pos } from "@/lib/format";
+import { fmtDateTime, fmtMoney, isLow, pos } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -113,6 +113,11 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
               <dt>Единица</dt><dd>{p.unit}</dd>
               <dt>Остаток</dt><dd>{qty}</dd>
               <dt>Минимум</dt><dd>{p.minStock}</dd>
+              <dt>Целевой запас</dt><dd>{p.targetStock ?? "—"}</dd>
+              <dt>Цена закупки</dt><dd>{p.purchasePrice ? fmtMoney(p.purchasePrice) : "—"}</dd>
+              <dt>Цена продажи</dt><dd>{p.salePrice ? fmtMoney(p.salePrice) : "—"}</dd>
+              <dt>Наценка</dt><dd>{p.purchasePrice && p.salePrice && p.purchasePrice > 0 ? `${Math.round((p.salePrice / p.purchasePrice - 1) * 100)}%` : "—"}</dd>
+              <dt>Стоимость остатка</dt><dd>{p.purchasePrice ? fmtMoney(qty * p.purchasePrice) : "—"}</dd>
               <dt>Всего приходов</dt><dd className="qty-in">{income?._sum.quantity ?? 0} ({income?._count ?? 0})</dd>
               <dt>Всего расходов</dt><dd className="qty-out">{outcome?._sum.quantity ?? 0} ({outcome?._count ?? 0})</dd>
             </dl>
@@ -182,7 +187,21 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                   <input className="input" name="minStock" type="number" min="0" step="1" defaultValue={p.minStock} />
                 </div>
               </div>
-              <Notice icon="alert">Остаток меняется только через приход и расход — здесь редактируются только карточка и порог закупки.</Notice>
+              <div className="form-row three">
+                <div className="field">
+                  <label>Целевой запас</label>
+                  <input className="input" name="targetStock" type="number" min="0" step="1" defaultValue={p.targetStock ?? ""} placeholder="Минимум × 2" />
+                </div>
+                <div className="field">
+                  <label>Цена закупки, сум</label>
+                  <input className="input" name="purchasePrice" inputMode="numeric" defaultValue={p.purchasePrice ?? ""} placeholder="45000" />
+                </div>
+                <div className="field">
+                  <label>Цена продажи, сум</label>
+                  <input className="input" name="salePrice" inputMode="numeric" defaultValue={p.salePrice ?? ""} placeholder="60000" />
+                </div>
+              </div>
+              <Notice icon="alert">Остаток меняется только через приход и расход — здесь редактируются карточка, цены и порог закупки.</Notice>
               <div><button className="btn btn-primary">Сохранить изменения</button></div>
             </form>
           </div>

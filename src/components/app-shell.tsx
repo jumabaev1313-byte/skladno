@@ -10,6 +10,7 @@ type NavItem = { href: string; label: string; icon: IconName; badge?: number };
 const MAIN: NavItem[] = [
   { href: "/dashboard", label: "Обзор", icon: "grid" },
   { href: "/products", label: "Товары и остатки", icon: "box" },
+  { href: "/purchases", label: "Список закупок", icon: "orders" },
   { href: "/movements", label: "Движения", icon: "swap" },
   { href: "/orders", label: "Заказы", icon: "orders" },
   { href: "/staff", label: "Сотрудники", icon: "users" },
@@ -24,6 +25,7 @@ const FOOT: NavItem[] = [
 const TITLES: Record<string, string> = {
   "/dashboard": "Обзор",
   "/products": "Товары и остатки",
+  "/purchases": "Список закупок",
   "/movements": "Движения",
   "/orders": "Заказы",
   "/staff": "Сотрудники",
@@ -62,7 +64,7 @@ export function AppShell({
 
   const exportKind = isDemo
     ? null
-    : pathname === "/products" ? "products" : pathname === "/movements" || pathname === "/reports" ? "movements" : pathname === "/orders" ? "orders" : null;
+    : pathname === "/products" ? "products" : pathname === "/purchases" ? "purchases" : pathname === "/movements" || pathname === "/reports" ? "movements" : pathname === "/orders" ? "orders" : null;
 
   const nav = MAIN.map((i) => (i.href === "/products" && lowCount > 0 ? { ...i, badge: lowCount } : i));
 

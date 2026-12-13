@@ -4,7 +4,7 @@ import { need } from "@/lib/session";
 import { Icon } from "@/components/icon";
 import { Badge, Empty, PageHead, Stat } from "@/components/ui";
 import {
-  STATUS_LABEL, STATUS_TONE, fmtDate, fmtTime, isLow, movesWord,
+  STATUS_LABEL, STATUS_TONE, fmtDate, fmtMoneyShort, fmtTime, isLow, movesWord,
   ordersWord, plural, productsWord, todayTitle,
 } from "@/lib/format";
 
@@ -15,7 +15,7 @@ export default async function Home() {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
 
-  const [products, orders, recent, today, lowAll] = await Promise.all([
+  const [products, orders, recent, today, lowAll, receipts, telegramUsers] = await Promise.all([
     prisma.product.findMany({ where: { companyId: u.companyId, isArchived: false }, include: { stock: true }, orderBy: { name: "asc" } }),
     prisma.order.findMany({
       where: { companyId: u.companyId, status: { in: ["in_work", "ready"] } },
@@ -31,6 +31,8 @@ export default async function Home() {
     }),
     prisma.movement.findMany({ where: { companyId: u.companyId, createdAt: { gte: start } }, select: { type: true } }),
     prisma.product.findMany({ where: { companyId: u.companyId, isArchived: false }, include: { stock: true } }),
+    prisma.movement.count({ where: { companyId: u.companyId, type: "IN" } }),
+    prisma.user.count({ where: { companyId: u.companyId, telegramId: { not: null } } }),
   ]);
 
   const categories = new Set(products.map((p) => p.category || "Другое")).size;
@@ -41,6 +43,16 @@ export default async function Home() {
   const outToday = today.filter((m) => m.type === "OUT").length;
   const botUrl = process.env.NEXT_PUBLIC_BOT_URL || "/help";
   const external = botUrl.startsWith("http");
+  const stockValue = products.reduce((sum, p) => sum + (p.stock?.quantity ?? 0) * (p.purchasePrice ?? 0), 0);
+  const priced = products.filter((p) => (p.stock?.quantity ?? 0) > 0 && p.purchasePrice).length;
+
+  const onboarding = [
+    { done: products.length > 0, title: "Добавьте товар", text: "Вручную или импортом из Excel.", href: "/products#add" },
+    { done: telegramUsers > 0, title: "Подключите бота", text: "Приход и расход прямо в Telegram.", href: "/settings#telegram" },
+    { done: receipts > 0, title: "Запишите первый приход", text: "Остатки появятся сразу.", href: "/new?type=in" },
+  ];
+  const doneSteps = onboarding.filter((s) => s.done).length;
+  const showOnboarding = u.role !== "viewer" && doneSteps < onboarding.length;
 
   return (
     <>
@@ -50,6 +62,36 @@ export default async function Home() {
       >
         <Link href="/movements" className="btn">Все движения <Icon name="chevronRight" size={15} /></Link>
       </PageHead>
+
+      {showOnboarding ? (
+        <section className="card card-pad onboard" style={{ marginBottom: 16 }}>
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+            <span className="list-ico in"><Icon name="sparkles" size={17} /></span>
+            <div style={{ flex: 1, minWidth: 220 }}>
+              <h2 style={{ fontSize: 16 }}>Настройте склад за 3 шага</h2>
+              <p className="small muted" style={{ marginTop: 4 }}>
+                Блок останется на главной, пока все шаги не будут выполнены.
+              </p>
+            </div>
+            <Badge tone="info">{doneSteps} из {onboarding.length}</Badge>
+          </div>
+          <div className="onboard-steps">
+            {onboarding.map((s, i) => (
+              <Link key={s.title} href={s.href} className={`onboard-step${s.done ? " done" : ""}`}>
+                <span className="mark">{s.done ? <Icon name="check" size={14} /> : i + 1}</span>
+                <span style={{ flex: 1 }}>
+                  <b>{s.title}</b>
+                  <small>{s.done ? "Готово" : s.text}</small>
+                </span>
+                {!s.done ? <Icon name="chevronRight" size={15} className="ico" style={{ color: "var(--muted-2)", marginTop: 3 }} /> : null}
+              </Link>
+            ))}
+          </div>
+          <div className="progress" style={{ marginTop: 14 }}>
+            <span style={{ width: `${(doneSteps / onboarding.length) * 100}%` }} />
+          </div>
+        </section>
+      ) : null}
 
       <div className="grid stats">
         <Stat
@@ -72,10 +114,10 @@ export default async function Home() {
           icon="swap"
         />
         <Stat
-          label="Активных заказов"
-          value={activeCount}
-          hint={`${readyCount} ${plural(readyCount, ["готов", "готовы", "готовы"])} к отгрузке`}
-          icon="orders"
+          label="Стоимость остатка"
+          value={fmtMoneyShort(stockValue)}
+          hint={stockValue > 0 ? `${priced} ${plural(priced, ["позиция", "позиции", "позиций"])} с ценой` : "Укажите закупочные цены"}
+          icon="tag"
         />
       </div>
 
@@ -206,6 +248,7 @@ export default async function Home() {
               <dt>Расходов</dt><dd>{outToday}</dd>
               <dt>Всего движений</dt><dd>{today.length}</dd>
               <dt>Позиций ниже порога</dt><dd><Badge tone={low.length ? "warn" : "success"}>{low.length}</Badge></dd>
+              <dt>Стоимость остатка</dt><dd>{fmtMoneyShort(stockValue)}</dd>
             </div>
           </section>
         </div>
