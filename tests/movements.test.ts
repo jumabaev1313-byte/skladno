@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { execSync } from "node:child_process";
 import { prisma } from "../src/lib/db";
-import { addMovement, AppError } from "../src/lib/movements";
+import { addMovement, AppError, DuplicateOperationError } from "../src/lib/movements";
 
 let cid = "", uid = "", pid = "", otherPid = "", otherOrder = "", myOrder = "";
 const qty = async () => (await prisma.stock.findUnique({ where: { productId: pid } }))?.quantity ?? 0;
@@ -43,5 +43,67 @@ describe("склад не уходит в минус", () => {
     await expect(addMovement({ companyId: cid, userId: uid, productId: otherPid, type: "IN", quantity: 1 })).rejects.toThrow(AppError);
     await expect(mv("OUT", 1, { orderId: otherOrder })).rejects.toThrow(AppError);
     expect(await qty()).toBe(10);
+  });
+});
+
+describe("защита от дублей (operationId)", () => {
+  it("повтор того же ключа с теми же параметрами не меняет остаток и не дублирует запись", async () => {
+    const key = "web-receipt-1";
+    await mv("IN", 5, { operationId: key });
+    await expect(mv("IN", 5, { operationId: key })).rejects.toThrow(DuplicateOperationError);
+    expect(await prisma.movement.count({ where: { companyId: cid, operationId: key } })).toBe(1);
+    expect(await qty()).toBe(15);
+  });
+
+  it("тот же ключ с другими параметрами — явная ошибка, а не старая запись", async () => {
+    const key = "web-issue-1";
+    await mv("OUT", 2, { operationId: key });
+    for (const extra of [
+      { quantity: 3 },
+      { type: "IN" as const },
+      { orderId: myOrder },
+    ]) {
+      await expect(mv("OUT", 2, { operationId: key, ...extra })).rejects.toThrow(/ключ операции уже использован/);
+    }
+    expect(await prisma.movement.count({ where: { companyId: cid, operationId: key } })).toBe(1);
+    expect(await qty()).toBe(8);
+  });
+
+  it("параллельные запросы с одним ключом создают ровно одну запись", async () => {
+    const key = "race-operation-1";
+    const res = await Promise.allSettled([
+      mv("IN", 5, { operationId: key }),
+      mv("IN", 5, { operationId: key }),
+      mv("IN", 5, { operationId: key }),
+    ]);
+    expect(res.some((r) => r.status === "fulfilled")).toBe(true);
+    expect(await prisma.movement.count({ where: { companyId: cid, operationId: key } })).toBe(1);
+    expect(await qty()).toBe(15);
+  });
+
+  it("одинаковые ключи в разных компаниях не конфликтуют", async () => {
+    const key = "shared-key";
+    await mv("IN", 1, { operationId: key });
+    const foreign = await prisma.company.findFirstOrThrow({ where: { name: "B" } });
+    const foreignUser = await prisma.user.create({
+      data: { companyId: foreign.id, name: "v", phone: "2", passwordHash: "x" },
+    });
+    await addMovement({
+      companyId: foreign.id,
+      userId: foreignUser.id,
+      productId: otherPid,
+      type: "IN",
+      quantity: 2,
+      operationId: key,
+    });
+    expect(await prisma.movement.count({ where: { operationId: key } })).toBe(2);
+    expect(await qty()).toBe(11);
+  });
+
+  it("записи без ключа (старые данные) создаются как раньше", async () => {
+    await mv("IN", 1);
+    await mv("IN", 2);
+    expect(await prisma.movement.count({ where: { companyId: cid, operationId: null } })).toBe(3);
+    expect(await qty()).toBe(13);
   });
 });

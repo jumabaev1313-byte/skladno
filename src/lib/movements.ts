@@ -2,6 +2,14 @@ import { prisma } from "./db";
 
 export class AppError extends Error {}
 
+// Повтор того же operationId с теми же параметрами: операция уже учтена.
+export class DuplicateOperationError extends Error {
+  constructor() {
+    super("Операция уже записана / Operatsiya allaqachon yozilgan");
+    this.name = "DuplicateOperationError";
+  }
+}
+
 export const ACTIVE_ORDER_STATUSES = ["in_work", "ready"] as const;
 
 export type MovementKind = "normal" | "inventory" | "reversal";
@@ -20,7 +28,42 @@ export type MovementInput = {
   kind?: MovementKind;
   inventorySessionId?: string | null;
   reversalOfId?: string | null;
+  // Ключ идемпотентности (web-форма / бот). Повтор с тем же ключом и теми же
+  // параметрами не создаёт вторую запись. Повтор с другим смыслом — ошибка.
+  operationId?: string | null;
 };
+
+function normalizeOperationId(value?: string | null) {
+  const v = typeof value === "string" ? value.trim() : "";
+  return v ? v : null;
+}
+
+function sameMovement(a: MovementInput, b: { productId: string; type: string; quantity: number; orderId: string | null; kind: string }) {
+  return (
+    a.productId === b.productId &&
+    a.type === b.type &&
+    a.quantity === b.quantity &&
+    (a.orderId || null) === (b.orderId || null) &&
+    (a.kind ?? "normal") === b.kind
+  );
+}
+
+export function isUniqueError(error: unknown) {
+  return Boolean(error && typeof error === "object" && (error as { code?: string }).code === "P2002");
+}
+
+// Если колонка operationId ещё не применена в БД (порядок выката: миграция до кода),
+// сохраняем движение без ключа, чтобы не ронять учёт. После применения миграции
+// защита от дублей включится автоматически.
+function isMissingOperationIdColumn(error: unknown) {
+  const e = error as { code?: string; message?: string; meta?: { column?: string } } | null;
+  const msg = String(e?.message ?? "");
+  return (
+    (e?.code === "P2022" && String(e?.meta?.column ?? "").includes("operationId")) ||
+    (e?.code === "P2009" && msg.includes("operationId")) ||
+    ((e?.code === "P2010" || e?.code === "P2011" || msg.includes("operationId")) && msg.toLowerCase().includes("column"))
+  );
+}
 
 function assertQty(q: number) {
   if (!Number.isSafeInteger(q) || q <= 0) throw new AppError("Количество должно быть целым числом больше нуля");
@@ -74,6 +117,17 @@ async function recordMovement(
     if (!o) throw new AppError("Заказ не найден или уже закрыт");
   }
 
+  const operationId = normalizeOperationId(a.operationId);
+  if (operationId) {
+    const existing = await tx.movement.findUnique({
+      where: { companyId_operationId: { companyId: a.companyId, operationId } },
+    });
+    if (existing) {
+      if (!sameMovement(a, existing)) throw new AppError("Этот ключ операции уже использован для другого действия / Bu operatsiya kaliti boshqa harakat uchun ishlatilgan");
+      throw new DuplicateOperationError();
+    }
+  }
+
   await applyStockDelta(tx, product, a.type, q);
   return tx.movement.create({
     data: {
@@ -88,12 +142,34 @@ async function recordMovement(
       kind: a.kind ?? "normal",
       inventorySessionId: a.inventorySessionId || null,
       reversalOfId: a.reversalOfId || null,
+      ...(operationId ? { operationId } : {}),
     },
   });
 }
 
 export async function addMovement(a: MovementInput) {
-  return prisma.$transaction((tx) => recordMovement(tx, a));
+  const operationId = normalizeOperationId(a.operationId);
+  try {
+    return await prisma.$transaction((tx) => recordMovement(tx, a));
+  } catch (error) {
+    // Гонка: параллельный дубль упёрся в unique(companyId,operationId).
+    // Перечитываем вне транзакции: в Postgres после ошибки транзакция не годится
+    // для следующих запросов.
+    if (operationId && isUniqueError(error)) {
+      const existing = await prisma.movement.findUnique({
+        where: { companyId_operationId: { companyId: a.companyId, operationId } },
+      });
+      if (existing && sameMovement(a, existing)) throw new DuplicateOperationError();
+      if (existing) throw new AppError("Этот ключ операции уже использован для другого действия / Bu operatsiya kaliti boshqa harakat uchun ishlatilgan");
+    }
+    // Миграция ещё не применена: повторяем всю операцию без ключа, чтобы не
+    // ронять учёт. Внутри уже прерванной транзакции это делать нельзя.
+    if (operationId && isMissingOperationIdColumn(error)) {
+      return prisma.$transaction((tx) => recordMovement(tx, { ...a, operationId: null }));
+    }
+    if (a.reversalOfId && isUniqueError(error)) throw new AppError("Это движение уже отменено");
+    throw error;
+  }
 }
 
 export type InventoryInput = {
@@ -101,7 +177,14 @@ export type InventoryInput = {
   userId: string;
   note?: string | null;
   items: { productId: string; actualQty: number }[];
+  operationId?: string | null;
 };
+
+function sameInventory(a: InventoryInput, b: { items: Array<{ productId: string; actualQty: number }> }) {
+  const key = (items: Array<{ productId: string; actualQty: number }>) =>
+    [...items].map((i) => `${i.productId}:${i.actualQty}`).sort().join("|");
+  return key(a.items) === key(b.items);
+}
 
 // Инвентаризация: сервер сам перечитывает остатки и считает расхождение.
 // Клиентские systemQty/difference в items не принимаются.
@@ -117,43 +200,72 @@ export async function applyInventory(a: InventoryInput) {
     }
   }
 
-  return prisma.$transaction(async (tx) => {
-    const session = await tx.inventorySession.create({
-      data: { companyId: a.companyId, userId: a.userId, note: a.note || null },
+  const operationId = normalizeOperationId(a.operationId);
+  try {
+    return await prisma.$transaction(async (tx) => {
+      if (operationId) {
+        const existing = await tx.inventorySession.findUnique({
+          where: { companyId_operationId: { companyId: a.companyId, operationId } },
+          include: { items: true },
+        });
+        if (existing) {
+          if (!sameInventory(a, existing)) throw new AppError("Этот ключ операции уже использован для другой инвентаризации / Bu kalit boshqa inventarizatsiya uchun ishlatilgan");
+          throw new DuplicateOperationError();
+        }
+      }
+      const session = await tx.inventorySession.create({
+        data: { companyId: a.companyId, userId: a.userId, note: a.note || null, ...(operationId ? { operationId } : {}) },
+      });
+
+      let changed = 0;
+      for (const item of a.items) {
+        const product = await tx.product.findFirst({
+          where: { id: item.productId, companyId: a.companyId, isArchived: false },
+          include: { stock: true },
+        });
+        if (!product) throw new AppError("Товар не найден");
+
+        const systemQty = product.stock?.quantity ?? 0;
+        const actualQty = item.actualQty;
+        const difference = actualQty - systemQty;
+
+        await tx.inventoryItem.create({
+          data: { sessionId: session.id, productId: product.id, systemQty, actualQty, difference },
+        });
+
+        if (difference === 0) continue;
+        changed += 1;
+        await recordMovement(tx, {
+          companyId: a.companyId,
+          userId: a.userId,
+          productId: product.id,
+          type: difference > 0 ? "IN" : "OUT",
+          quantity: Math.abs(difference),
+          note: `Инвентаризация: было ${systemQty}, стало ${actualQty}`,
+          kind: "inventory",
+          inventorySessionId: session.id,
+          // Свои ключи для корректировок: разные товары не сталкиваются,
+          // а повтор той же сессии не создаст вторую запись.
+          operationId: operationId ? `inv:${operationId}:${product.id}` : null,
+        }, product);
+      }
+
+      return { sessionId: session.id, changed };
     });
-
-    let changed = 0;
-    for (const item of a.items) {
-      const product = await tx.product.findFirst({
-        where: { id: item.productId, companyId: a.companyId, isArchived: false },
-        include: { stock: true },
+  } catch (error) {
+    if (operationId && isUniqueError(error)) {
+      const existing = await prisma.inventorySession.findUnique({
+        where: { companyId_operationId: { companyId: a.companyId, operationId } },
+        include: { items: true },
       });
-      if (!product) throw new AppError("Товар не найден");
-
-      const systemQty = product.stock?.quantity ?? 0;
-      const actualQty = item.actualQty;
-      const difference = actualQty - systemQty;
-
-      await tx.inventoryItem.create({
-        data: { sessionId: session.id, productId: product.id, systemQty, actualQty, difference },
-      });
-
-      if (difference === 0) continue;
-      changed += 1;
-      await recordMovement(tx, {
-        companyId: a.companyId,
-        userId: a.userId,
-        productId: product.id,
-        type: difference > 0 ? "IN" : "OUT",
-        quantity: Math.abs(difference),
-        note: `Инвентаризация: было ${systemQty}, стало ${actualQty}`,
-        kind: "inventory",
-        inventorySessionId: session.id,
-      }, product);
+      if (existing && sameInventory(a, existing)) throw new DuplicateOperationError();
+      if (existing) throw new AppError("Этот ключ операции уже использован для другой инвентаризации / Bu kalit boshqa inventarizatsiya uchun ishlatilgan");
     }
-
-    return { sessionId: session.id, changed };
-  });
+    if (operationId && isMissingOperationIdColumn(error)) {
+      return applyInventory({ ...a, operationId: null });
+    }
+    throw error;
+  }
 }
 
 export type CancelMovementInput = {

@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { execSync } from "node:child_process";
 import { prisma } from "../src/lib/db";
-import { addMovement, applyInventory, cancelMovement, AppError } from "../src/lib/movements";
+import { addMovement, applyInventory, cancelMovement, AppError, DuplicateOperationError } from "../src/lib/movements";
 import { parseForecastSettings } from "../src/lib/settings";
 
 let cid = "", uid = "", pid = "", otherCid = "", otherUid = "", otherPid = "";
@@ -85,6 +85,28 @@ describe("инвентаризация", () => {
     const correction = await prisma.movement.findFirst({ where: { inventorySessionId: result.sessionId } });
     expect(correction).toMatchObject({ kind: "inventory", type: "OUT", quantity: 4 });
     expect(await qty()).toBe(6);
+  });
+
+  it("повтор инвентаризации с тем же ключом не создаёт вторую сессию и корректировку", async () => {
+    const key = "inv-web-1";
+    const items = [{ productId: pid, actualQty: 12 }];
+    await applyInventory({ companyId: cid, userId: uid, items, operationId: key });
+    await expect(applyInventory({ companyId: cid, userId: uid, items: [...items], operationId: key })).rejects.toThrow(
+      DuplicateOperationError,
+    );
+    expect(await prisma.inventorySession.count({ where: { companyId: cid, operationId: key } })).toBe(1);
+    expect(await prisma.movement.count({ where: { kind: "inventory" } })).toBe(1);
+    expect(await qty()).toBe(12);
+  });
+
+  it("тот же ключ с другим фактическим остатком — ошибка, старая запись не возвращается", async () => {
+    const key = "inv-web-2";
+    await applyInventory({ companyId: cid, userId: uid, items: [{ productId: pid, actualQty: 9 }], operationId: key });
+    await expect(
+      applyInventory({ companyId: cid, userId: uid, items: [{ productId: pid, actualQty: 8 }], operationId: key }),
+    ).rejects.toThrow(/ключ операции уже использован/);
+    expect(await prisma.inventorySession.count({ where: { companyId: cid, operationId: key } })).toBe(1);
+    expect(await qty()).toBe(9);
   });
 
   it("один товар нельзя считаться дважды, фактический остаток не бывает отрицательным", async () => {

@@ -6,8 +6,15 @@ export async function Flash({ sp }: { sp: SP }) {
   const p = await sp;
   const e = typeof p.e === "string" ? p.e : "";
   const ok = typeof p.ok === "string" ? p.ok : "";
+  const dup = typeof p.dup === "string" ? p.dup : "";
   return (
     <>
+      {dup && (
+        <div className="flash err">
+          <Icon name="alert" size={16} />
+          <span>{dup}</span>
+        </div>
+      )}
       {e && (
         <div className="flash err">
           <Icon name="alert" size={16} />

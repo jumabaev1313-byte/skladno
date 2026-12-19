@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { unstable_noStore as noStore } from "next/cache";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { need } from "@/lib/session";
@@ -10,7 +12,13 @@ import { REASONS, str } from "@/lib/format";
 export const dynamic = "force-dynamic";
 
 export default async function Page({ searchParams }: { searchParams: SP }) {
+  // Форма не должна попадать в кэш: иначе повтор открытой страницы прислал бы
+  // уже использованный ключ и операция выглядела бы как дубль.
+  noStore();
   const u = await need();
+  // Новый ключ на каждое отображение формы, в том числе после успешной записи
+  // (после redirect страница рендерится заново).
+  const operationId = randomUUID();
   const sp = await searchParams;
   const type = str(sp.type) === "in" ? "in" : "out";
 
@@ -50,6 +58,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               <Notice tone="warn">Сначала добавьте товары в разделе <Link href="/products" style={{ textDecoration: "underline" }}>«Товары и остатки»</Link>.</Notice>
             ) : (
               <form action={type === "in" ? receiptAction : issueAction} className="form">
+                <input type="hidden" name="operationId" value={operationId} />
                 <div className="field">
                   <label>Товар *</label>
                   <select className="select" name="productId" required defaultValue="">

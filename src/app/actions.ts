@@ -4,7 +4,7 @@ import bcrypt from "bcryptjs";
 import { randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { setSession, clearSession, need } from "@/lib/session";
-import { addMovement, applyInventory, cancelMovement, AppError } from "@/lib/movements";
+import { addMovement, applyInventory, cancelMovement, AppError, DuplicateOperationError } from "@/lib/movements";
 import { deleteReservation, upsertReservation } from "@/lib/reservations";
 import { isBarcodeConflict, normalizeBarcode } from "@/lib/products";
 import { parseForecastSettings } from "@/lib/settings";
@@ -20,15 +20,30 @@ const t = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const safeBack = (value: string, fallback: string) =>
   value.startsWith("/") && !value.startsWith("//") ? value : fallback;
 
+// `back` может уже содержать query (например, /new?type=in).
+function withQuery(base: string, key: string, value: string) {
+  return `${base}${base.includes("?") ? "&" : "?"}${key}=${encodeURIComponent(value)}`;
+}
+
 async function run(back: string, fn: () => Promise<unknown>, next?: string): Promise<never> {
   let err = "";
+  let dup = "";
   try {
     await fn();
   } catch (e) {
-    if (e instanceof AppError) err = e.message;
+    if (e instanceof DuplicateOperationError) dup = e.message;
+    else if (e instanceof AppError) err = e.message;
     else throw e;
   }
-  redirect(err ? `${back}?e=${encodeURIComponent(err)}` : (next ?? `${back}?ok=1`));
+  if (dup) redirect(withQuery(back, "dup", dup));
+  redirect(err ? withQuery(back, "e", err) : (next ?? withQuery(back, "ok", "1")));
+}
+
+function safeOperationId(value: string) {
+  const v = value.trim();
+  if (!v) return null;
+  if (v.length > 128) throw new AppError("Некорректный ключ операции / Operatsiya kaliti noto‘g‘ri");
+  return v;
 }
 
 const allow = (role: string, roles: string[]) => {
@@ -117,6 +132,7 @@ async function move(type: "IN" | "OUT", f: FormData) {
     const reason = t(f, "reason");
     const note = t(f, "note");
     const finalNote = type === "OUT" && !orderId && reason ? `${reason}${note ? ` · ${note}` : ""}` : note || null;
+    const operationId = safeOperationId(t(f, "operationId"));
     await addMovement({
       companyId: u.companyId,
       userId: u.id,
@@ -125,6 +141,7 @@ async function move(type: "IN" | "OUT", f: FormData) {
       quantity,
       orderId,
       note: finalNote,
+      operationId,
     });
     await notifyLowStockAfterMove({ companyId: u.companyId, productId, type, quantity, actorId: u.id });
   }, `${back}&ok=${encodeURIComponent(type === "IN" ? "Приход записан" : "Расход записан")}`);
@@ -156,7 +173,8 @@ export async function applyInventoryAction(f: FormData) {
           actualQty: Number((row as { actualQty?: unknown })?.actualQty),
         }))
       : [];
-    await applyInventory({ companyId: u.companyId, userId: u.id, note: t(f, "note") || null, items });
+    const operationId = safeOperationId(t(f, "operationId"));
+    await applyInventory({ companyId: u.companyId, userId: u.id, note: t(f, "note") || null, items, operationId });
   }, `${back}?ok=${encodeURIComponent("Инвентаризация проведена")}`);
 }
 

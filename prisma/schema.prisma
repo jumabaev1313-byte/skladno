@@ -124,6 +124,8 @@ model Movement {
   kind      MovementKind @default(normal)
   inventorySessionId String?
   reversalOfId       String? @unique
+  // Идемпотентность: один ключ = одна операция (повтор/ретрай не дублирует).
+  operationId        String?
   createdAt DateTime @default(now())
   company   Company  @relation(fields: [companyId], references: [id])
   product   Product  @relation(fields: [productId], references: [id])
@@ -133,6 +135,7 @@ model Movement {
   reversalOf       Movement?         @relation("MovementReversal", fields: [reversalOfId], references: [id])
   reversedBy       Movement?         @relation("MovementReversal")
 
+  @@unique([companyId, operationId])
   @@index([companyId, createdAt])
   @@index([companyId, productId])
   @@index([companyId, orderId])
@@ -158,12 +161,15 @@ model InventorySession {
   companyId String
   userId    String
   note      String?
+  // Идемпотентность: повтор отправки той же инвентаризации не создаёт дубль.
+  operationId String?
   createdAt DateTime @default(now())
   company   Company  @relation(fields: [companyId], references: [id])
   user      User     @relation(fields: [userId], references: [id])
   items     InventoryItem[]
   movements Movement[]
 
+  @@unique([companyId, operationId])
   @@index([companyId, createdAt])
 }
 

@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { Bot, InlineKeyboard, type Context } from "grammy";
 import { prisma } from "../src/lib/db";
-import { addMovement, AppError } from "../src/lib/movements";
+import { addMovement, AppError, DuplicateOperationError } from "../src/lib/movements";
 import { getAvailableStockMap } from "../src/lib/reservations";
 import { notifyLowStockAfterMove } from "../src/lib/alerts";
 import { appUrl, sendTelegram } from "../src/lib/telegram";
@@ -47,6 +48,9 @@ type St = {
   step: "order" | "qty" | "search" | "find";
   type: MoveType;
   userId: string;
+  // Ключ привязан к шагу ввода количества: один operationId на одну попытку
+  // записать движение. Повтор сообщения/кнопки не создаёт дубль.
+  operationId?: string;
 };
 
 async function getState(telegramId: string): Promise<St | undefined> {
@@ -810,7 +814,10 @@ bot.callbackQuery(/^p:(in|out):(.+)$/, async (ctx) => {
   if (!product) return ctx.reply(s.productGone);
 
   if (type === "IN") {
-    await setState(String(ctx.from.id), { productId: product.id, orderId: null, step: "qty", type, userId: user.id });
+    await setState(String(ctx.from.id), {
+      productId: product.id, orderId: null, step: "qty", type, userId: user.id,
+      operationId: `bot:${randomUUID()}`,
+    });
     return askQuantity(ctx, lang, type);
   }
 
@@ -848,6 +855,9 @@ bot.callbackQuery(/^o:(.+)$/, async (ctx) => {
     st.orderId = order.id;
   }
   st.step = "qty";
+  // Новый шаг ввода количества = новая операция. Повтор этого же callback
+  // не меняет ключ: он останется привязан к шагу, который создаёт движение.
+  st.operationId = `bot:${randomUUID()}`;
   await setState(String(ctx.from.id), st);
   return askQuantity(ctx, lang, st.type);
 });
@@ -897,8 +907,17 @@ bot.on("message:text", async (ctx) => {
       quantity,
       orderId: st.orderId,
       source: "bot",
+      // Ключ берём из состояния шага: повторная доставка того же
+      // сообщения/кнопки не создаёт вторую запись; новая операция = новый ключ.
+      operationId: st.operationId ?? null,
     });
   } catch (error) {
+    if (error instanceof DuplicateOperationError) {
+      // Движение уже учтено (повтор сообщения/повторная доставка) — сбрасываем
+      // шаг, чтобы старый operationId не конфликтовал со следующим вводом.
+      await clearState(String(ctx.from.id));
+      return ctx.reply("Операция уже записана / Operatsiya allaqachon yozilgan");
+    }
     if (error instanceof AppError) return ctx.reply(`${error.message}. ${s.retry}`);
     console.error("Ошибка движения в боте:", error);
     return ctx.reply(s.error);
