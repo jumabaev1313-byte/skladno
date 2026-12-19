@@ -6,6 +6,7 @@ import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
 import { Badge, Empty, Notice, PageHead } from "@/components/ui";
 import { fmtMoney, isLow, productsWord, str } from "@/lib/format";
+import { getAvailableStockMap } from "@/lib/reservations";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   });
   const active = all.filter((p) => !p.isArchived);
   const archived = all.filter((p) => p.isArchived);
+  const availableMap = await getAvailableStockMap(u.companyId, active.map((p) => p.id));
 
   const categories = new Map<string, number>();
   for (const p of active) {
@@ -130,6 +132,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                     <th>Категория</th>
                     <th>Ед. изм.</th>
                     <th className="right">Остаток</th>
+                    <th className="right">Доступно</th>
                     <th className="right">Минимум</th>
                     <th className="right">Сумма</th>
                     <th>Статус</th>
@@ -138,6 +141,8 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                 <tbody>
                   {list.map((p) => {
                     const qty = p.stock?.quantity ?? 0;
+                    const stock = availableMap.get(p.id);
+                    const available = stock?.available ?? qty;
                     const low = isLow(qty, p.minStock) && !p.isArchived;
                     return (
                       <tr key={p.id} className="clickable">
@@ -146,6 +151,10 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                         <td>{p.category ? <span className="badge neutral">{p.category}</span> : <span className="muted">Другое</span>}</td>
                         <td className="muted">{p.unit}</td>
                         <td className={`right num strong`} style={low ? { color: "var(--amber)" } : undefined}>{qty}</td>
+                        <td className="right num" title={stock?.reserved ? `В резерве: ${stock.reserved}` : undefined}>
+                          {p.isArchived ? "—" : available}
+                          {stock?.reserved ? <span className="small muted"> / {stock.reserved} р.</span> : null}
+                        </td>
                         <td className="right num muted">{p.minStock}</td>
                         <td className="right num">{p.purchasePrice ? fmtMoney(qty * p.purchasePrice) : <span className="muted">—</span>}</td>
                         <td>
@@ -158,7 +167,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               </table>
             </div>
             <div className="card-body" style={{ paddingTop: 12, paddingBottom: 14 }}>
-              <span className="small muted">Показано {list.length} из {productsWord(total)}</span>
+              <span className="small muted">Показано {list.length} из {productsWord(total)}. Доступно = остаток минус резервы активных заказов.</span>
             </div>
           </>
         )}
@@ -168,7 +177,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <summary><Icon name="plus" size={16} /> <span className="chev">▶</span> Добавить товар</summary>
         <div className="panel-body">
           <form action={addProductAction} className="form">
-            <div className="form-row">
+            <div className="form-row three">
               <div className="field">
                 <label>Название *</label>
                 <input className="input" name="name" placeholder="Например, Профиль белый 60 мм" required />
@@ -176,6 +185,10 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               <div className="field">
                 <label>Код</label>
                 <input className="input" name="code" placeholder="PR-060" />
+              </div>
+              <div className="field">
+                <label>Штрихкод</label>
+                <input className="input" name="barcode" placeholder="4601234567890" maxLength={64} />
               </div>
             </div>
             <div className="form-row three">

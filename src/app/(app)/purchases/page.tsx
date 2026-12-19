@@ -5,6 +5,7 @@ import { Icon } from "@/components/icon";
 import { Badge, Empty, PageHead, Stat } from "@/components/ui";
 import { PurchaseActions } from "@/components/purchase-actions";
 import { fmtMoney, fmtMoneyShort, isLow, purchaseTarget } from "@/lib/format";
+import { getAvailableStockMap } from "@/lib/reservations";
 
 export const dynamic = "force-dynamic";
 
@@ -19,14 +20,17 @@ export default async function Page() {
     }),
   ]);
 
+  const availableMap = await getAvailableStockMap(u.companyId, products.map((p) => p.id));
+
   const rows = products
     .map((p) => {
       const qty = p.stock?.quantity ?? 0;
-      const recommended = Math.max(purchaseTarget(p) - qty, 1);
+      const available = availableMap.get(p.id)?.available ?? qty;
+      const recommended = Math.max(purchaseTarget(p) - available, 1);
       const cost = recommended * (p.purchasePrice ?? 0);
-      return { p, qty, recommended, cost };
+      return { p, qty, available, recommended, cost };
     })
-    .filter((r) => isLow(r.qty, r.p.minStock))
+    .filter((r) => isLow(r.available, r.p.minStock))
     .sort((a, b) => b.cost - a.cost || a.p.name.localeCompare(b.p.name));
 
   const total = rows.reduce((sum, r) => sum + r.cost, 0);
@@ -37,7 +41,7 @@ export default async function Page() {
     "",
     ...rows.map((r, i) =>
       `${i + 1}. ${r.p.name} — ${r.recommended} ${r.p.unit}` +
-      ` (остаток ${r.qty}, минимум ${r.p.minStock})` +
+      ` (остаток ${r.qty}, доступно ${r.available}, минимум ${r.p.minStock})` +
       (r.p.purchasePrice ? `, по ${r.p.purchasePrice} сум` : ""),
     ),
     "",
@@ -63,7 +67,7 @@ export default async function Page() {
         <div className="card-head">
           <div>
             <h2>Что докупить</h2>
-            <p>Рекомендация = целевой запас минус текущий остаток. Целевой запас задаётся в карточке товара, по умолчанию — минимум × 2.</p>
+            <p>Рекомендация = целевой запас минус доступный остаток (склад за вычетом резервов). Целевой запас задаётся в карточке товара, по умолчанию — минимум × 2.</p>
           </div>
         </div>
 
@@ -82,6 +86,7 @@ export default async function Page() {
                   <tr>
                     <th>Товар</th>
                     <th className="right">Остаток</th>
+                    <th className="right">Доступно</th>
                     <th className="right">Минимум</th>
                     <th className="right">Докупить</th>
                     <th className="right">Сумма</th>
@@ -96,6 +101,7 @@ export default async function Page() {
                         {r.p.code ? <div className="small muted">{r.p.code}</div> : null}
                       </td>
                       <td className="right num strong" style={{ color: "var(--amber)" }}>{r.qty} {r.p.unit}</td>
+                      <td className="right num">{r.available} {r.p.unit}</td>
                       <td className="right num muted">{r.p.minStock}</td>
                       <td className="right"><Badge tone="warn">+{r.recommended} {r.p.unit}</Badge></td>
                       <td className="right num">{r.p.purchasePrice ? fmtMoney(r.cost) : <span className="muted">—</span>}</td>
@@ -121,7 +127,7 @@ export default async function Page() {
         <div className="section-title" style={{ margin: "0 0 8px" }}><h2>Как это работает</h2></div>
         <div className="timeline">
           <div className="timeline-row"><span className="timeline-dot" /><div className="small">Товар попадает в список, когда остаток стал равен минимуму или ниже.</div></div>
-          <div className="timeline-row"><span className="timeline-dot" /><div className="small">«Докупить» поднимает остаток до целевого запаса — обычно это минимум × 2.</div></div>
+          <div className="timeline-row"><span className="timeline-dot" /><div className="small">«Докупить» поднимает доступный остаток до целевого запаса — обычно это минимум × 2.</div></div>
           <div className="timeline-row"><span className="timeline-dot" /><div className="small">Кнопка «Скопировать» собирает текст для поставщика, «Telegram» открывает отправку.</div></div>
         </div>
       </section>

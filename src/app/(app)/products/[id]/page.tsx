@@ -163,7 +163,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           <div className="panel-body">
             <form action={updateProductAction} className="form">
               <input type="hidden" name="id" value={p.id} />
-              <div className="form-row">
+              <div className="form-row three">
                 <div className="field">
                   <label>Название *</label>
                   <input className="input" name="name" defaultValue={p.name} required />
@@ -171,6 +171,10 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                 <div className="field">
                   <label>Код</label>
                   <input className="input" name="code" defaultValue={p.code ?? ""} placeholder="PR-060" />
+                </div>
+                <div className="field">
+                  <label>Штрихкод</label>
+                  <input className="input" name="barcode" defaultValue={p.barcode ?? ""} placeholder="4601234567890" maxLength={64} />
                 </div>
               </div>
               <div className="form-row three">

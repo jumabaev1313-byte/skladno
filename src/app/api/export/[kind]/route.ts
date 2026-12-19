@@ -4,6 +4,7 @@ import {
   asPeriod, fmtDate, fmtDateShort, fmtTime, isLow, periodStart, purchaseTarget,
   STATUS_LABEL, toCsv,
 } from "@/lib/format";
+import { getAvailableStockMap } from "@/lib/reservations";
 
 export const dynamic = "force-dynamic";
 
@@ -22,12 +23,14 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
       include: { stock: true },
       orderBy: { name: "asc" },
     });
+    const availableMap = await getAvailableStockMap(u.companyId, products.map((p) => p.id));
     rows = [
-      ["Наименование", "Код", "Категория", "Ед. изм.", "Остаток", "Минимум", "Закупка", "Продажа", "Стоимость остатка", "Статус"],
+      ["Наименование", "Код", "Категория", "Ед. изм.", "Остаток", "Доступно", "Минимум", "Закупка", "Продажа", "Стоимость остатка", "Статус"],
       ...products.map((p) => {
         const qty = p.stock?.quantity ?? 0;
+        const available = availableMap.get(p.id)?.available ?? qty;
         return [
-          p.name, p.code ?? "", p.category ?? "Другое", p.unit, qty, p.minStock,
+          p.name, p.code ?? "", p.category ?? "Другое", p.unit, qty, available, p.minStock,
           p.purchasePrice ?? "", p.salePrice ?? "", qty * (p.purchasePrice ?? 0),
           isLow(qty, p.minStock) ? "Ниже минимума" : "В наличии",
         ];
@@ -40,18 +43,20 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
       include: { stock: true },
       orderBy: { name: "asc" },
     });
+    const availableMap = await getAvailableStockMap(u.companyId, products.map((p) => p.id));
     rows = [
-      ["Наименование", "Код", "Ед. изм.", "Остаток", "Минимум", "Целевой запас", "Докупить", "Цена закупки", "Сумма"],
+      ["Наименование", "Код", "Ед. изм.", "Остаток", "Доступно", "Минимум", "Целевой запас", "Докупить", "Цена закупки", "Сумма"],
       ...products
         .map((p) => {
           const qty = p.stock?.quantity ?? 0;
+          const available = availableMap.get(p.id)?.available ?? qty;
           const target = purchaseTarget(p);
-          const recommended = Math.max(target - qty, 1);
-          return { p, qty, target, recommended };
+          const recommended = Math.max(target - available, 1);
+          return { p, qty, available, target, recommended };
         })
-        .filter((r) => isLow(r.qty, r.p.minStock))
+        .filter((r) => isLow(r.available, r.p.minStock))
         .map((r) => [
-          r.p.name, r.p.code ?? "", r.p.unit, r.qty, r.p.minStock, r.target,
+          r.p.name, r.p.code ?? "", r.p.unit, r.qty, r.available, r.p.minStock, r.target,
           r.recommended, r.p.purchasePrice ?? "", r.recommended * (r.p.purchasePrice ?? 0),
         ]),
     ];
@@ -96,6 +101,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
   } else {
     return new Response("Неизвестный отчёт", { status: 404 });
   }
+
+  // Выгрузка данных: фиксируем, кто и когда выгрузил. userId может быть null,
+  // если пользователь удалён — связь настроена с ON DELETE SET NULL.
+  await prisma.backupLog.create({ data: { companyId: u.companyId, userId: u.id } });
 
   const csv = "\uFEFF" + toCsv(rows);
   const date = new Date().toISOString().slice(0, 10);

@@ -7,6 +7,12 @@ datasource db {
   provider = "sqlite"
 }
 
+enum MovementKind {
+  normal
+  inventory
+  reversal
+}
+
 model Company {
   id            String     @id @default(cuid())
   name          String
@@ -22,12 +28,19 @@ model Company {
   reportEnabled Boolean    @default(false)
   reportDay     Int        @default(1)
   reportHour    Int        @default(9)
+  // Настройки прогноза и контроля запасов.
+  forecastDays  Int        @default(30)
+  lowDays       Int        @default(7)
+  staleDays     Int        @default(60)
   users         User[]
   products      Product[]
   orders        Order[]
   movements     Movement[]
   invitations   Invitation[]
   reportLogs    ReportLog[]
+  inventorySessions InventorySession[]
+  reservations  Reservation[]
+  backupLogs    BackupLog[]
 }
 
 model User {
@@ -44,6 +57,8 @@ model User {
   telegramLinks TelegramLink[]
   bindCode      TelegramBindCode?
   loginTokens   LoginToken[]
+  inventorySessions InventorySession[]
+  backupLogs    BackupLog[]
 }
 
 model Product {
@@ -51,6 +66,7 @@ model Product {
   companyId  String
   name       String
   code       String?
+  barcode    String?
   category   String?
   unit       String     @default("шт.")
   minStock   Int        @default(0)
@@ -63,7 +79,10 @@ model Product {
   company    Company    @relation(fields: [companyId], references: [id])
   stock      Stock?
   movements  Movement[]
+  inventoryItems InventoryItem[]
+  reservations   Reservation[]
 
+  @@unique([companyId, barcode])
   @@index([companyId, category])
   @@index([companyId, isArchived])
 }
@@ -84,6 +103,7 @@ model Order {
   createdAt  DateTime   @default(now())
   company    Company    @relation(fields: [companyId], references: [id])
   movements  Movement[]
+  reservations Reservation[]
 
   @@index([companyId, status, createdAt])
 }
@@ -99,15 +119,25 @@ model Movement {
   note      String?
   // Откуда пришло движение: web — панель, bot — Telegram.
   source    String   @default("web")
+  // normal — обычное движение, inventory — корректировка инвентаризации,
+  // reversal — встречная запись при отмене.
+  kind      MovementKind @default(normal)
+  inventorySessionId String?
+  reversalOfId       String? @unique
   createdAt DateTime @default(now())
   company   Company  @relation(fields: [companyId], references: [id])
   product   Product  @relation(fields: [productId], references: [id])
   user      User     @relation(fields: [userId], references: [id])
   order     Order?   @relation(fields: [orderId], references: [id])
+  inventorySession InventorySession? @relation(fields: [inventorySessionId], references: [id])
+  reversalOf       Movement?         @relation("MovementReversal", fields: [reversalOfId], references: [id])
+  reversedBy       Movement?         @relation("MovementReversal")
 
   @@index([companyId, createdAt])
   @@index([companyId, productId])
   @@index([companyId, orderId])
+  @@index([companyId, kind, createdAt])
+  @@index([inventorySessionId])
 }
 
 model Invitation {
@@ -121,6 +151,61 @@ model Invitation {
   company   Company   @relation(fields: [companyId], references: [id])
 
   @@index([companyId, usedAt])
+}
+
+model InventorySession {
+  id        String   @id @default(cuid())
+  companyId String
+  userId    String
+  note      String?
+  createdAt DateTime @default(now())
+  company   Company  @relation(fields: [companyId], references: [id])
+  user      User     @relation(fields: [userId], references: [id])
+  items     InventoryItem[]
+  movements Movement[]
+
+  @@index([companyId, createdAt])
+}
+
+model InventoryItem {
+  id         String @id @default(cuid())
+  sessionId  String
+  productId  String
+  systemQty  Int
+  actualQty  Int
+  difference Int
+  session    InventorySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  product    Product          @relation(fields: [productId], references: [id])
+
+  @@unique([sessionId, productId])
+  @@index([productId])
+}
+
+model Reservation {
+  id        String   @id @default(cuid())
+  companyId String
+  orderId   String
+  productId String
+  quantity  Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  company   Company  @relation(fields: [companyId], references: [id])
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id])
+
+  @@unique([orderId, productId])
+  @@index([companyId, productId])
+}
+
+model BackupLog {
+  id        String   @id @default(cuid())
+  companyId String
+  userId    String?
+  createdAt DateTime @default(now())
+  company   Company  @relation(fields: [companyId], references: [id])
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt])
 }
 
 // Привязка Telegram-аккаунта к аккаунту сотрудника. У одного Telegram может быть
@@ -180,4 +265,3 @@ model TelegramState {
   data       String
   updatedAt  DateTime @updatedAt
 }
-

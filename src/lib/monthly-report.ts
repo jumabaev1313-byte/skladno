@@ -9,6 +9,7 @@ import {
   periodTitle,
 } from "./report-schedule";
 import { createLoginToken, loginUrl } from "./login-tokens";
+import { getAvailableStockMap } from "./reservations";
 import { appUrl, sendTelegram, sendTelegramDocument, type TelegramButton } from "./telegram";
 
 export type MonthlyReport = Awaited<ReturnType<typeof buildMonthlyReport>>;
@@ -41,6 +42,10 @@ export async function buildMonthlyReport(companyId: string, period: string, now 
     }),
   ]);
 
+  const availableMap = await getAvailableStockMap(companyId, products.map((p) => p.id));
+  const availableOf = (p: (typeof products)[number]) =>
+    availableMap.get(p.id)?.available ?? (p.stock?.quantity ?? 0);
+
   const incoming = movements.filter((m) => m.type === "IN");
   const outgoing = movements.filter((m) => m.type === "OUT");
   const stockValue = products.reduce(
@@ -55,7 +60,7 @@ export async function buildMonthlyReport(companyId: string, period: string, now 
     (sum, m) => sum + m.quantity * (m.product.purchasePrice ?? 0),
     0,
   );
-  const low = products.filter((p) => isLow(p.stock?.quantity ?? 0, p.minStock));
+  const low = products.filter((p) => isLow(availableOf(p), p.minStock));
 
   return {
     company,
@@ -64,6 +69,7 @@ export async function buildMonthlyReport(companyId: string, period: string, now 
     timezone,
     stockDate: localDateLabel(now, timezone),
     products,
+    availableOf,
     positions: products.length,
     stockValue,
     incoming,
@@ -76,17 +82,19 @@ export async function buildMonthlyReport(companyId: string, period: string, now 
 
 export function buildReportCsv(report: MonthlyReport) {
   const rows: unknown[][] = [
-    ["Код", "Название", "Остаток", "Минимум", "Закупочная цена", "Сумма", "Статус"],
+    ["Код", "Название", "Остаток", "Доступно", "Минимум", "Закупочная цена", "Сумма", "Статус"],
     ...report.products.map((p) => {
       const qty = p.stock?.quantity ?? 0;
+      const available = report.availableOf(p);
       return [
         p.code ?? "",
         p.name,
         qty,
+        available,
         p.minStock,
         p.purchasePrice ?? "",
         qty * (p.purchasePrice ?? 0),
-        isLow(qty, p.minStock) ? "Ниже минимума" : "В наличии",
+        isLow(available, p.minStock) ? "Ниже минимума" : "В наличии",
       ];
     }),
   ];
@@ -111,7 +119,7 @@ export function buildReportMessage(report: MonthlyReport) {
   } else {
     lines.push(`Ниже минимума: ${report.low.length}`);
     for (const p of report.low.slice(0, 10)) {
-      const line = `• ${p.code ? `${p.code} · ` : ""}${p.name}: ${p.stock?.quantity ?? 0} ${p.unit} (мин. ${p.minStock})`;
+      const line = `• ${p.code ? `${p.code} · ` : ""}${p.name}: ${report.availableOf(p)} ${p.unit} доступно, ${p.stock?.quantity ?? 0} ${p.unit} на складе (мин. ${p.minStock})`;
       if (lines.join("\n").length + line.length > 3800) break;
       lines.push(line);
     }

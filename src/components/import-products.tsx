@@ -3,18 +3,20 @@
 import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { importProductsAction, type ImportOutcome } from "@/app/actions";
+import { normalizeBarcode } from "@/lib/products";
 import { Icon } from "./icon";
 import { Badge, Notice } from "./ui";
 
 type Cell = unknown;
 type Rows = Cell[][];
-type Mapping = { name: number; stock: number; minStock: number; price: number };
+type Mapping = { name: number; stock: number; minStock: number; price: number; barcode: number };
 type ParsedRow = {
   line: number;
   name: string;
   stock: number;
   minStock: number;
   purchasePrice: number;
+  barcode: string;
   errors: string[];
 };
 
@@ -25,6 +27,7 @@ const NAME_KEYS = ["назван", "наимен", "номенклат", "тов
 const STOCK_KEYS = ["остат", "колич", "кол-во", "qty", "stock", "quantity"];
 const MIN_KEYS = ["минимум", "минимальн", "мин.", "min"];
 const PRICE_KEYS = ["цена", "закуп", "стоим", "price", "cost"];
+const BARCODE_KEYS = ["штрих", "баркод", "barcode", "ean"];
 
 const norm = (v: Cell) => String(v ?? "").toLowerCase().replace(/ё/g, "е").trim();
 
@@ -50,6 +53,7 @@ function detect(header: Cell[]): Mapping {
     stock,
     minStock: findColumn(header, MIN_KEYS),
     price: purchase >= 0 ? purchase : findColumn(header, PRICE_KEYS),
+    barcode: findColumn(header, BARCODE_KEYS),
   };
 }
 
@@ -112,7 +116,7 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
   const [fileName, setFileName] = useState("");
   const [data, setData] = useState<Rows | null>(null);
   const [hasHeader, setHasHeader] = useState(true);
-  const [columns, setColumns] = useState<Mapping>({ name: NONE, stock: NONE, minStock: NONE, price: NONE });
+  const [columns, setColumns] = useState<Mapping>({ name: NONE, stock: NONE, minStock: NONE, price: NONE, barcode: NONE });
   const [fileError, setFileError] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ImportOutcome | null>(null);
@@ -134,12 +138,14 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
   const parsed = useMemo<ParsedRow[]>(() => {
     if (!data || columns.name === NONE) return [];
     const seen = new Set<string>();
+    const seenBarcode = new Set<string>();
     return body.map((row, index) => {
       const line = hasHeader ? index + 2 : index + 1;
       const name = String(row[columns.name] ?? "").trim();
       const stock = columns.stock === NONE ? 0 : toInt(row[columns.stock]);
       const minStock = columns.minStock === NONE ? 0 : toInt(row[columns.minStock]);
       const purchasePrice = columns.price === NONE ? 0 : toInt(row[columns.price]);
+      const barcode = normalizeBarcode(columns.barcode === NONE ? "" : row[columns.barcode]) ?? "";
       const errors: string[] = [];
       const key = name.toLowerCase();
 
@@ -152,8 +158,11 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
       if (columns.stock !== NONE && (!Number.isSafeInteger(stock) || stock < 0)) errors.push("остаток — целое число от 0");
       if (columns.minStock !== NONE && (!Number.isSafeInteger(minStock) || minStock < 0)) errors.push("минимум — целое число от 0");
       if (columns.price !== NONE && (!Number.isSafeInteger(purchasePrice) || purchasePrice < 0)) errors.push("цена — целое число от 0");
+      if (barcode.length > 64) errors.push("штрихкод длиннее 64 символов");
+      else if (barcode && seenBarcode.has(barcode)) errors.push("дубликат штрихкода в файле");
+      if (barcode) seenBarcode.add(barcode);
 
-      return { line, name, stock, minStock, purchasePrice, errors };
+      return { line, name, stock, minStock, purchasePrice, barcode, errors };
     });
   }, [data, body, columns, hasHeader, existing]);
 
@@ -190,7 +199,7 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
   }
 
   function downloadTemplate() {
-    const csv = "\uFEFFНазвание;Остаток;Минимум;Цена\r\nПрофиль белый 60 мм;120;30;45000\r\nСтеклопакет 4-16-4;40;10;120000\r\n";
+    const csv = "\uFEFFНазвание;Остаток;Минимум;Цена;Штрихкод\r\nПрофиль белый 60 мм;120;30;45000;4601234567890\r\nСтеклопакет 4-16-4;40;10;120000;\r\n";
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;
@@ -208,6 +217,7 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
           stock: r.stock,
           minStock: r.minStock,
           purchasePrice: r.purchasePrice,
+          barcode: r.barcode,
           line: r.line,
         })),
       );
@@ -217,7 +227,7 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
 
   function reset() {
     setFileName(""); setData(null); setResult(null); setFileError("");
-    setColumns({ name: NONE, stock: NONE, minStock: NONE, price: NONE });
+    setColumns({ name: NONE, stock: NONE, minStock: NONE, price: NONE, barcode: NONE });
   }
 
   return (
@@ -229,7 +239,7 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
             <h2 style={{ fontSize: 16 }}>Выберите файл</h2>
             <p className="small muted" style={{ marginTop: 4 }}>
               Excel (.xlsx) или CSV. В таблице нужны колонки с названием, остатком, минимумом и ценой —
-              порядок любой, лишние колонки можно не выбирать.
+              порядок любой, лишние колонки можно не выбирать. Штрихкод необязателен.
             </p>
             <div className="filters" style={{ marginTop: 14 }}>
               <label className="btn btn-primary" style={{ cursor: "pointer" }}>
@@ -297,6 +307,15 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
                   </select>
                 </div>
               </div>
+              <div className="form-row" style={{ marginTop: 12 }}>
+                <div className="field">
+                  <label>Штрихкод</label>
+                  <select className="select" value={columns.barcode} onChange={(e) => setColumns({ ...columns, barcode: Number(e.target.value) })}>
+                    <option value={NONE}>— нет штрихкода —</option>
+                    {labels.map((label, i) => <option key={i} value={i}>{label}</option>)}
+                  </select>
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -338,6 +357,7 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
                     <th className="right">Остаток</th>
                     <th className="right">Минимум</th>
                     <th className="right">Цена</th>
+                    <th>Штрихкод</th>
                     <th>Статус</th>
                   </tr>
                 </thead>
@@ -349,6 +369,7 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
                       <td className="right num">{Number.isFinite(r.stock) ? r.stock : "—"}</td>
                       <td className="right num">{Number.isFinite(r.minStock) ? r.minStock : "—"}</td>
                       <td className="right num">{Number.isFinite(r.purchasePrice) ? r.purchasePrice : "—"}</td>
+                      <td className="muted num">{r.barcode || "—"}</td>
                       <td>
                         {r.errors.length === 0 ? (
                           <Badge tone="success"><span className="dot" />Готово</Badge>

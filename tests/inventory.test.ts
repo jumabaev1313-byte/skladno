@@ -1,0 +1,178 @@
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { execSync } from "node:child_process";
+import { prisma } from "../src/lib/db";
+import { addMovement, applyInventory, cancelMovement, AppError } from "../src/lib/movements";
+import { parseForecastSettings } from "../src/lib/settings";
+
+let cid = "", uid = "", pid = "", otherCid = "", otherUid = "", otherPid = "";
+const qty = async () => (await prisma.stock.findUnique({ where: { productId: pid } }))?.quantity ?? 0;
+
+beforeAll(() => {
+  execSync("npx prisma db push --skip-generate --force-reset", {
+    env: { ...process.env, DATABASE_URL: "file:./test.db" },
+    stdio: "pipe",
+  });
+});
+
+beforeEach(async () => {
+  // Порядок важен: у InventorySession нет каскада на User/Company.
+  for (const m of [
+    prisma.inventoryItem,
+    prisma.inventorySession,
+    prisma.movement,
+    prisma.stock,
+    prisma.order,
+    prisma.product,
+    prisma.user,
+    prisma.company,
+  ]) {
+    await (m as any).deleteMany();
+  }
+  const a = await prisma.company.create({
+    data: {
+      name: "A",
+      users: { create: { name: "u", phone: "1", passwordHash: "x" } },
+      products: { create: { name: "Профиль" } },
+    },
+    include: { users: true, products: true },
+  });
+  const b = await prisma.company.create({
+    data: {
+      name: "B",
+      users: { create: { name: "v", phone: "2", passwordHash: "x" } },
+      products: { create: { name: "Чужой" } },
+    },
+    include: { users: true, products: true },
+  });
+  cid = a.id;
+  uid = a.users[0].id;
+  pid = a.products[0].id;
+  otherCid = b.id;
+  otherUid = b.users[0].id;
+  otherPid = b.products[0].id;
+  await addMovement({ companyId: cid, userId: uid, productId: pid, type: "IN", quantity: 10 });
+});
+
+describe("инвентаризация", () => {
+  it("difference считает сервер: клиентские systemQty и difference игнорируются", async () => {
+    const result = await applyInventory({
+      companyId: cid,
+      userId: uid,
+      items: [{ productId: pid, actualQty: 15, systemQty: -100, difference: 999 } as any],
+    });
+
+    const item = await prisma.inventoryItem.findUniqueOrThrow({
+      where: { sessionId_productId: { sessionId: result.sessionId, productId: pid } },
+    });
+    expect(item).toMatchObject({ systemQty: 10, actualQty: 15, difference: 5 });
+    expect(await qty()).toBe(15);
+
+    const correction = await prisma.movement.findFirst({ where: { inventorySessionId: result.sessionId } });
+    expect(correction).toMatchObject({ kind: "inventory", type: "IN", quantity: 5, userId: uid });
+    expect(result.changed).toBe(1);
+  });
+
+  it("при difference = 0 движение не создаётся", async () => {
+    const result = await applyInventory({ companyId: cid, userId: uid, items: [{ productId: pid, actualQty: 10 }] });
+    expect(result.changed).toBe(0);
+    expect(await prisma.movement.count({ where: { inventorySessionId: result.sessionId } })).toBe(0);
+    expect(await prisma.inventoryItem.count({ where: { sessionId: result.sessionId } })).toBe(1);
+    expect(await qty()).toBe(10);
+  });
+
+  it("недостача создаёт расход той же корректировкой", async () => {
+    const result = await applyInventory({ companyId: cid, userId: uid, items: [{ productId: pid, actualQty: 6 }] });
+    const correction = await prisma.movement.findFirst({ where: { inventorySessionId: result.sessionId } });
+    expect(correction).toMatchObject({ kind: "inventory", type: "OUT", quantity: 4 });
+    expect(await qty()).toBe(6);
+  });
+
+  it("один товар нельзя считаться дважды, фактический остаток не бывает отрицательным", async () => {
+    await expect(
+      applyInventory({
+        companyId: cid,
+        userId: uid,
+        items: [{ productId: pid, actualQty: 1 }, { productId: pid, actualQty: 2 }],
+      }),
+    ).rejects.toThrow(AppError);
+    await expect(
+      applyInventory({ companyId: cid, userId: uid, items: [{ productId: pid, actualQty: -1 }] }),
+    ).rejects.toThrow(AppError);
+    expect(await qty()).toBe(10);
+  });
+});
+
+describe("отмена движений", () => {
+  it("нельзя отменить встречную запись", async () => {
+    const original = await addMovement({ companyId: cid, userId: uid, productId: pid, type: "OUT", quantity: 2 });
+    const reversal = await cancelMovement({ companyId: cid, userId: uid, movementId: original.id });
+    await expect(cancelMovement({ companyId: cid, userId: uid, movementId: reversal.id })).rejects.toThrow(/отмен/);
+    expect(await prisma.movement.count({ where: { reversalOfId: original.id } })).toBe(1);
+  });
+
+  it("повторная отмена даёт понятную ошибку, а не 500", async () => {
+    const original = await addMovement({ companyId: cid, userId: uid, productId: pid, type: "IN", quantity: 3 });
+    await cancelMovement({ companyId: cid, userId: uid, movementId: original.id });
+    await expect(cancelMovement({ companyId: cid, userId: uid, movementId: original.id })).rejects.toThrow(
+      /уже отменено/,
+    );
+    expect(await prisma.movement.count({ where: { reversalOfId: original.id } })).toBe(1);
+  });
+
+  it("отмена, уводящая остаток в минус, отклоняется вместе с обеими записями", async () => {
+    await addMovement({ companyId: cid, userId: uid, productId: pid, type: "OUT", quantity: 9 });
+    expect(await qty()).toBe(1);
+    const incoming = await prisma.movement.findFirstOrThrow({ where: { type: "IN", quantity: 10 } });
+    await expect(cancelMovement({ companyId: cid, userId: uid, movementId: incoming.id })).rejects.toThrow(AppError);
+    expect(await qty()).toBe(1);
+    expect(await prisma.movement.count({ where: { reversalOfId: incoming.id } })).toBe(0);
+  });
+
+  it("чужое движение не отменяется", async () => {
+    const foreign = await prisma.movement.create({
+      data: { companyId: otherCid, productId: otherPid, type: "IN", quantity: 1, userId: otherUid },
+    });
+    await expect(cancelMovement({ companyId: cid, userId: uid, movementId: foreign.id })).rejects.toThrow(AppError);
+    expect(await prisma.movement.count({ where: { reversalOfId: foreign.id } })).toBe(0);
+  });
+
+  it("старое движение можно отменить: искусственного лимита в 24 часа нет", async () => {
+    const old = await prisma.movement.create({
+      data: {
+        companyId: cid,
+        productId: pid,
+        type: "IN",
+        quantity: 2,
+        userId: uid,
+        createdAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000),
+      },
+    });
+    const reversal = await cancelMovement({ companyId: cid, userId: uid, movementId: old.id });
+    expect(reversal).toMatchObject({ kind: "reversal", reversalOfId: old.id, type: "OUT", quantity: 2 });
+    expect(await qty()).toBe(8);
+  });
+});
+
+describe("настройки прогноза", () => {
+  it("принимает корректные целые положительные дни", () => {
+    expect(parseForecastSettings({ forecastDays: 30, lowDays: 7, staleDays: 60 })).toEqual({
+      forecastDays: 30,
+      lowDays: 7,
+      staleDays: 60,
+    });
+  });
+
+  it("отвергает нецелые, нулевые и нарушающие порядок значения", () => {
+    for (const bad of [
+      { forecastDays: 30.5, lowDays: 7, staleDays: 60 },
+      { forecastDays: 30, lowDays: 0, staleDays: 60 },
+      { forecastDays: 7, lowDays: 7, staleDays: 60 },
+      { forecastDays: 30, lowDays: 7, staleDays: 20 },
+      { forecastDays: "", lowDays: 7, staleDays: 60 },
+    ]) {
+      expect(() => parseForecastSettings(bad)).toThrow();
+    }
+    expect(() => parseForecastSettings({ forecastDays: 30, lowDays: 0, staleDays: 60 })).toThrow(/больше нуля/);
+    expect(() => parseForecastSettings({ forecastDays: 7, lowDays: 7, staleDays: 60 })).toThrow(/низкого остатка/);
+  });
+});

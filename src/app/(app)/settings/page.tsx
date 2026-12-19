@@ -13,6 +13,7 @@ import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
 import { Badge, Notice, PageHead } from "@/components/ui";
 import { fmtDateTime, str } from "@/lib/format";
+import { FORECAST_RULE_TEXT, validateForecastSettings } from "@/lib/settings";
 import { appTimezone } from "@/lib/time";
 import { botDeepLink, botUrl } from "@/lib/telegram";
 
@@ -44,6 +45,17 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const owner = u.role === "owner";
   const deepLink = linkCode ? botDeepLink(linkCode) : "";
   const timezone = appTimezone();
+  let forecastError = "";
+  try {
+    validateForecastSettings({
+      forecastDays: company.forecastDays,
+      lowDays: company.lowDays,
+      staleDays: company.staleDays,
+    });
+  } catch (error) {
+    // ту же функцию использует серверное действие при сохранении формы
+    forecastError = error instanceof Error ? error.message : "Проверьте пороговые значения";
+  }
 
   return (
     <>
@@ -103,6 +115,22 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                     <input className="input" name="reportTime" type="time" defaultValue={company.reportTime} disabled={!owner} />
                   </div>
                 </div>
+                <div className="form-row three">
+                  <div className="field">
+                    <label>Низкий остаток, дней</label>
+                    <input className="input" name="lowDays" type="number" min={1} step={1} defaultValue={company.lowDays} disabled={!owner} required />
+                  </div>
+                  <div className="field">
+                    <label>Прогноз, дней</label>
+                    <input className="input" name="forecastDays" type="number" min={1} step={1} defaultValue={company.forecastDays} disabled={!owner} required />
+                  </div>
+                  <div className="field">
+                    <label>Залежалый товар, дней</label>
+                    <input className="input" name="staleDays" type="number" min={1} step={1} defaultValue={company.staleDays} disabled={!owner} required />
+                  </div>
+                </div>
+                <p className="small muted">Правило: {FORECAST_RULE_TEXT}.</p>
+                {forecastError ? <Notice tone="warn">{forecastError}</Notice> : null}
                 <label style={{ display: "flex", alignItems: "center", gap: 9, fontSize: 13.5 }}>
                   <input type="checkbox" name="morningReport" defaultChecked={company.morningReport} disabled={!owner} />
                   Присылать владельцу утреннюю сводку в Telegram

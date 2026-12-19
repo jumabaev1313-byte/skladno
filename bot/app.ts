@@ -1,6 +1,7 @@
 import { Bot, InlineKeyboard, type Context } from "grammy";
 import { prisma } from "../src/lib/db";
 import { addMovement, AppError } from "../src/lib/movements";
+import { getAvailableStockMap } from "../src/lib/reservations";
 import { notifyLowStockAfterMove } from "../src/lib/alerts";
 import { appUrl, sendTelegram } from "../src/lib/telegram";
 import { formatLocalDate, localDay, localMinutes, startOfLocalDay } from "../src/lib/time";
@@ -409,14 +410,21 @@ async function sendStock(ctx: Context, user: NonNullable<Awaited<ReturnType<type
     return mainMenu(ctx, s.empty, lang);
   }
 
+  const availableMap = await getAvailableStockMap(user.companyId, products.map((p) => p.id));
+  const free = lang === "ru" ? "свободно" : "bo'sh";
   const rows = products
     .map((p) => {
       const qty = p.stock?.quantity ?? 0;
+      const stock = availableMap.get(p.id);
+      const reserved = stock?.reserved ?? 0;
+      const available = stock?.available ?? qty;
       const low = p.minStock > 0 && qty <= p.minStock;
       return {
         low,
         name: p.name,
-        line: `${low ? "⚠️ " : ""}${p.name}: ${qty} ${p.unit}${p.minStock > 0 ? ` (${s.min} ${p.minStock})` : ""}`,
+        line: `${low ? "⚠️ " : ""}${p.name}: ${qty} ${p.unit}` +
+          (reserved > 0 ? ` (${free}: ${available})` : "") +
+          (p.minStock > 0 ? ` (${s.min} ${p.minStock})` : ""),
       };
     })
     .sort((a, b) => Number(b.low) - Number(a.low) || a.name.localeCompare(b.name, "ru"));

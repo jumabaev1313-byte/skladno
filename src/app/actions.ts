@@ -4,7 +4,10 @@ import bcrypt from "bcryptjs";
 import { randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { setSession, clearSession, need } from "@/lib/session";
-import { addMovement, AppError } from "@/lib/movements";
+import { addMovement, applyInventory, cancelMovement, AppError } from "@/lib/movements";
+import { deleteReservation, upsertReservation } from "@/lib/reservations";
+import { isBarcodeConflict, normalizeBarcode } from "@/lib/products";
+import { parseForecastSettings } from "@/lib/settings";
 import { phoneKey, phoneVariants, normalizePhone } from "@/lib/phone";
 import { nextOrderNumber, orderNumberTaken } from "@/lib/orders";
 import { notifyLowStockAfterMove } from "@/lib/alerts";
@@ -134,6 +137,65 @@ export async function issueAction(f: FormData) {
   return move("OUT", f);
 }
 
+// Инвентаризация: фактические остатки приходят списком, расхождение считает сервер.
+export async function applyInventoryAction(f: FormData) {
+  const u = await need();
+  const back = safeBack(t(f, "back"), "/movements");
+  return run(back, async () => {
+    allow(u.role, ["owner", "warehouse"]);
+    denyDemo(u.role);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(t(f, "items") || "[]");
+    } catch {
+      throw new AppError("Некорректный список товаров инвентаризации");
+    }
+    const items = Array.isArray(raw)
+      ? raw.map((row) => ({
+          productId: String((row as { productId?: unknown })?.productId ?? ""),
+          actualQty: Number((row as { actualQty?: unknown })?.actualQty),
+        }))
+      : [];
+    await applyInventory({ companyId: u.companyId, userId: u.id, note: t(f, "note") || null, items });
+  }, `${back}?ok=${encodeURIComponent("Инвентаризация проведена")}`);
+}
+
+// Отмена движения: встречная запись и пересчёт остатка в одной транзакции.
+export async function cancelMovementAction(f: FormData) {
+  const u = await need();
+  const back = safeBack(t(f, "back"), "/movements");
+  return run(back, async () => {
+    allow(u.role, ["owner", "warehouse"]);
+    denyDemo(u.role);
+    await cancelMovement({ companyId: u.companyId, userId: u.id, movementId: t(f, "movementId") });
+  }, `${back}?ok=${encodeURIComponent("Движение отменено")}`);
+}
+
+export async function upsertReservationAction(f: FormData) {
+  const u = await need();
+  const back = safeBack(t(f, "back"), "/orders");
+  return run(back, async () => {
+    allow(u.role, ["owner", "manager"]);
+    denyDemo(u.role);
+    await upsertReservation({
+      companyId: u.companyId,
+      orderId: t(f, "orderId"),
+      productId: t(f, "productId"),
+      quantity: asInt(t(f, "quantity"), NaN),
+    });
+  }, `${back}?ok=${encodeURIComponent("Резерв сохранён")}`);
+}
+
+export async function deleteReservationAction(f: FormData) {
+  const u = await need();
+  const back = safeBack(t(f, "back"), "/orders");
+  return run(back, async () => {
+    allow(u.role, ["owner", "manager"]);
+    denyDemo(u.role);
+    await deleteReservation({ companyId: u.companyId, reservationId: t(f, "id") });
+  }, `${back}?ok=${encodeURIComponent("Резерв снят")}`);
+}
+
 export async function addProductAction(f: FormData) {
   const u = await need();
   return run("/products", async () => {
@@ -143,6 +205,7 @@ export async function addProductAction(f: FormData) {
       throw new AppError("Укажите название и минимальный остаток (целое число, не меньше 0)");
     const unit = t(f, "unit") || "шт.";
     const code = t(f, "code") || null;
+    const barcode = normalizeBarcode(t(f, "barcode"));
     const category = t(f, "category") || null;
     const initial = asInt(t(f, "initial") || "0", 0);
     if (!Number.isFinite(initial) || initial < 0) throw new AppError("Начальный остаток — целое число, не меньше 0");
@@ -151,14 +214,20 @@ export async function addProductAction(f: FormData) {
     const purchasePrice = asMoney(t(f, "purchasePrice")), salePrice = asMoney(t(f, "salePrice"));
     if (!Number.isFinite(purchasePrice) || !Number.isFinite(salePrice))
       throw new AppError("Цены должны быть целыми числами в сумах");
-    const p = await prisma.product.create({
-      data: {
-        companyId: u.companyId, name, code, category, unit, minStock: min,
-        targetStock: target > 0 ? target : null,
-        purchasePrice: purchasePrice > 0 ? purchasePrice : null,
-        salePrice: salePrice > 0 ? salePrice : null,
-      },
-    });
+    let p;
+    try {
+      p = await prisma.product.create({
+        data: {
+          companyId: u.companyId, name, code, barcode, category, unit, minStock: min,
+          targetStock: target > 0 ? target : null,
+          purchasePrice: purchasePrice > 0 ? purchasePrice : null,
+          salePrice: salePrice > 0 ? salePrice : null,
+        },
+      });
+    } catch (e) {
+      if (isBarcodeConflict(e)) throw new AppError("Товар с таким штрихкодом уже есть в этой компании");
+      throw e;
+    }
     if (initial > 0) {
       await addMovement({ companyId: u.companyId, userId: u.id, productId: p.id, type: "IN", quantity: initial, note: "Начальный остаток" });
     }
@@ -176,20 +245,27 @@ export async function updateProductAction(f: FormData) {
     if (!name || !Number.isFinite(min) || min < 0)
       throw new AppError("Укажите название и минимальный остаток (целое число, не меньше 0)");
     const unit = t(f, "unit") || "шт.";
+    const barcode = normalizeBarcode(t(f, "barcode"));
     const target = asInt(t(f, "targetStock") || "0", 0);
     if (!Number.isFinite(target) || target < 0) throw new AppError("Целевой запас — целое число, не меньше 0");
     const purchasePrice = asMoney(t(f, "purchasePrice")), salePrice = asMoney(t(f, "salePrice"));
     if (!Number.isFinite(purchasePrice) || !Number.isFinite(salePrice))
       throw new AppError("Цены должны быть целыми числами в сумах");
-    const r = await prisma.product.updateMany({
-      where: { id, companyId: u.companyId },
-      data: {
-        name, code: t(f, "code") || null, category: t(f, "category") || null, unit, minStock: min,
-        targetStock: target > 0 ? target : null,
-        purchasePrice: purchasePrice > 0 ? purchasePrice : null,
-        salePrice: salePrice > 0 ? salePrice : null,
-      },
-    });
+    let r;
+    try {
+      r = await prisma.product.updateMany({
+        where: { id, companyId: u.companyId },
+        data: {
+          name, code: t(f, "code") || null, barcode, category: t(f, "category") || null, unit, minStock: min,
+          targetStock: target > 0 ? target : null,
+          purchasePrice: purchasePrice > 0 ? purchasePrice : null,
+          salePrice: salePrice > 0 ? salePrice : null,
+        },
+      });
+    } catch (e) {
+      if (isBarcodeConflict(e)) throw new AppError("Товар с таким штрихкодом уже есть в этой компании");
+      throw e;
+    }
     if (r.count !== 1) throw new AppError("Товар не найден");
   }, `${back}?ok=${encodeURIComponent("Товар обновлён")}`);
 }
@@ -418,7 +494,20 @@ export async function updatePrefsAction(f: FormData) {
     const language = t(f, "language") === "uz" ? "uz" : "ru";
     const morningReport = t(f, "morningReport") === "on";
     const reportTime = /^\d{2}:\d{2}$/.test(t(f, "reportTime")) ? t(f, "reportTime") : "09:00";
-    await prisma.company.update({ where: { id: u.companyId }, data: { language, morningReport, reportTime } });
+    let forecast;
+    try {
+      forecast = parseForecastSettings({
+        forecastDays: asInt(t(f, "forecastDays"), 30),
+        lowDays: asInt(t(f, "lowDays"), 7),
+        staleDays: asInt(t(f, "staleDays"), 60),
+      });
+    } catch (e) {
+      throw new AppError(e instanceof Error ? e.message : "Проверьте пороговые значения");
+    }
+    await prisma.company.update({
+      where: { id: u.companyId },
+      data: { language, morningReport, reportTime, ...forecast },
+    });
   }, "/settings?ok=" + encodeURIComponent("Настройки сохранены"));
 }
 
@@ -461,6 +550,7 @@ export type ImportRowInput = {
   stock: number;
   minStock: number;
   purchasePrice: number;
+  barcode?: string;
   line?: number;
 };
 
@@ -502,6 +592,8 @@ export async function importProductsAction(payload: ImportRowInput[]): Promise<I
     if (names.has(name.toLowerCase())) { errors.push({ row: line, message: `Товар «${name}» уже есть в базе` }); continue; }
     if (!Number.isSafeInteger(stock) || stock < 0) { errors.push({ row: line, message: "Остаток должен быть целым числом ≥ 0" }); continue; }
     if (!Number.isSafeInteger(minStock) || minStock < 0) { errors.push({ row: line, message: "Минимум должен быть целым числом ≥ 0" }); continue; }
+    const barcode = normalizeBarcode(String(rows[i]?.barcode ?? ""));
+    if (barcode && barcode.length > 64) { errors.push({ row: line, message: "Штрихкод слишком длинный" }); continue; }
     if (!Number.isSafeInteger(purchasePrice) || purchasePrice < 0) { errors.push({ row: line, message: "Цена должна быть целым числом ≥ 0" }); continue; }
 
     try {
@@ -509,6 +601,7 @@ export async function importProductsAction(payload: ImportRowInput[]): Promise<I
         data: {
           companyId: u.companyId,
           name,
+          barcode,
           minStock,
           purchasePrice: purchasePrice > 0 ? purchasePrice : null,
         },
@@ -527,7 +620,11 @@ export async function importProductsAction(payload: ImportRowInput[]): Promise<I
         stocked += 1;
       }
     } catch (e) {
-      errors.push({ row: line, message: e instanceof AppError ? e.message : "Не удалось сохранить строку" });
+      if (isBarcodeConflict(e)) {
+        errors.push({ row: line, message: `Штрихкод «${barcode}» уже есть в этой компании` });
+      } else {
+        errors.push({ row: line, message: e instanceof AppError ? e.message : "Не удалось сохранить строку" });
+      }
     }
   }
 
