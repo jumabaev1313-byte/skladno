@@ -10,6 +10,7 @@ type NavItem = { href: string; label: string; icon: IconName; badge?: number };
 const MAIN: NavItem[] = [
   { href: "/dashboard", label: "Обзор", icon: "grid" },
   { href: "/products", label: "Товары и остатки", icon: "box" },
+  { href: "/inventory", label: "Инвентаризация", icon: "layers" },
   { href: "/purchases", label: "Список закупок", icon: "orders" },
   { href: "/movements", label: "Движения", icon: "swap" },
   { href: "/orders", label: "Заказы", icon: "orders" },
@@ -25,6 +26,7 @@ const FOOT: NavItem[] = [
 const TITLES: Record<string, string> = {
   "/dashboard": "Обзор",
   "/products": "Товары и остатки",
+  "/inventory": "Инвентаризация",
   "/purchases": "Список закупок",
   "/movements": "Движения",
   "/orders": "Заказы",

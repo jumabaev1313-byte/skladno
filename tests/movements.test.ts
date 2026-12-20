@@ -1,7 +1,8 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { execSync } from "node:child_process";
 import { prisma } from "../src/lib/db";
-import { addMovement, AppError, DuplicateOperationError } from "../src/lib/movements";
+import { addMovement, AppError, DuplicateOperationError, cancelMovement } from "../src/lib/movements";
+import { startOfLocalDay } from "../src/lib/time";
 
 let cid = "", uid = "", pid = "", otherPid = "", otherOrder = "", myOrder = "";
 const qty = async () => (await prisma.stock.findUnique({ where: { productId: pid } }))?.quantity ?? 0;
@@ -105,5 +106,24 @@ describe("защита от дублей (operationId)", () => {
     await mv("IN", 2);
     expect(await prisma.movement.count({ where: { companyId: cid, operationId: null } })).toBe(3);
     expect(await qty()).toBe(13);
+  });
+});
+
+describe("отмена движений", () => {
+  it("сотрудник отменяет свою операцию за сегодня", async () => {
+    const worker = await prisma.user.create({
+      data: { companyId: cid, name: "w2", phone: "4", passwordHash: "x", role: "warehouse" },
+    });
+    const own = await mv("IN", 2, { userId: worker.id });
+    const reversal = await cancelMovement({
+      companyId: cid,
+      userId: worker.id,
+      userRole: "warehouse",
+      movementId: own.id,
+      todayStart: startOfLocalDay(new Date()),
+    });
+    expect(reversal).toMatchObject({ kind: "reversal", reversalOfId: own.id, type: "OUT", quantity: 2 });
+    expect(await prisma.movement.count({ where: { reversalOfId: own.id } })).toBe(1);
+    expect(await qty()).toBe(10);
   });
 });

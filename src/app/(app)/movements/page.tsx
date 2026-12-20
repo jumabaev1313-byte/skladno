@@ -1,9 +1,12 @@
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { need } from "@/lib/session";
+import { CancelMovementButton } from "@/components/cancel-movement-button";
+import { Flash } from "@/components/flash";
 import { Icon } from "@/components/icon";
 import { Badge, Empty, PageHead, Stat } from "@/components/ui";
 import { asPeriod, fmtDate, fmtTime, PERIOD_LABEL, periodStart, movesWord, pos, str } from "@/lib/format";
+import { startOfLocalDay } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +23,12 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
     prisma.user.findMany({ where: { companyId: u.companyId }, orderBy: { name: "asc" } }),
     prisma.movement.findMany({
       where: { companyId: u.companyId, ...(start ? { createdAt: { gte: start } } : {}) },
-      include: { product: true, user: true, order: true },
+      include: {
+        product: true,
+        user: true,
+        order: true,
+        reversedBy: { select: { id: true } },
+      },
       orderBy: { createdAt: "desc" },
     }),
   ]);
@@ -39,6 +47,20 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
   const outCount = list.filter((m) => m.type === "OUT").length;
   const workers = new Set(list.map((m) => m.userId)).size;
   const products = new Set(list.map((m) => m.productId)).size;
+  const canCancelRole = ["owner", "warehouse", "manager", "production"].includes(u.role);
+  const todayStart = startOfLocalDay(new Date());
+  // Возврат после отмены сохраняет текущие фильтры журнала.
+  const back = `/movements${sp ? "" : ""}${new URLSearchParams({
+    ...(range !== "month" ? { range } : {}),
+    ...(type ? { type } : {}),
+    ...(userId ? { user: userId } : {}),
+    ...(q ? { q } : {}),
+  }).toString() ? `?${new URLSearchParams({
+    ...(range !== "month" ? { range } : {}),
+    ...(type ? { type } : {}),
+    ...(userId ? { user: userId } : {}),
+    ...(q ? { q } : {}),
+  }).toString()}` : ""}`;
 
   const link = (patch: Record<string, string | undefined>) => {
     const s = new URLSearchParams();
@@ -110,7 +132,7 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
             <div className="table-wrap">
               <table>
                 <thead>
-                  <tr><th>Время</th><th>Тип</th><th>Товар</th><th className="right">Количество</th><th>Сотрудник</th><th>Источник</th><th>Заказ / основание</th></tr>
+                  <tr><th>Время</th><th>Тип</th><th>Товар</th><th className="right">Количество</th><th>Сотрудник</th><th>Источник</th><th>Заказ / основание</th><th></th></tr>
                 </thead>
                 <tbody>
                   {list.slice(0, 200).map((m) => (
@@ -136,7 +158,14 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
                         )}
                       </td>
                       <td className="muted">
-                        {m.order ? <Link href={`/orders/${m.orderId}`} className="strong" style={{ color: "var(--green)" }}>№ {m.order.number}</Link> : (m.note || "Без заказа")}
+                        {m.order ? <Link href={`/orders/${m.orderId}`} className="strong" style={{ color: "var(--green)" }}>№ {m.order.number}</Link> : (m.note || "Без заказа / Buyurtmasiz")}
+                        {m.reversedBy ? <div className="small muted">Отменено / Bekor qilingan</div> : null}
+                        {m.kind === "reversal" ? <div className="small muted">Отмена / Bekor qilish</div> : null}
+                      </td>
+                      <td className="right">
+                        {canCancelRole && !m.reversedBy && m.kind !== "reversal" && (u.role === "owner" || (m.userId === u.id && new Date(m.createdAt) >= todayStart)) ? (
+                          <CancelMovementButton movementId={m.id} back={back} />
+                        ) : null}
                       </td>
                     </tr>
                   ))}

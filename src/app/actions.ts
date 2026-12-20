@@ -157,15 +157,15 @@ export async function issueAction(f: FormData) {
 // Инвентаризация: фактические остатки приходят списком, расхождение считает сервер.
 export async function applyInventoryAction(f: FormData) {
   const u = await need();
-  const back = safeBack(t(f, "back"), "/movements");
+  const back = safeBack(t(f, "back"), "/inventory");
   return run(back, async () => {
-    allow(u.role, ["owner", "warehouse"]);
+    allow(u.role, ["owner"]);
     denyDemo(u.role);
     let raw: unknown;
     try {
       raw = JSON.parse(t(f, "items") || "[]");
     } catch {
-      throw new AppError("Некорректный список товаров инвентаризации");
+      throw new AppError("Некорректный список товаров инвентаризации / Inventarizatsiya ro'yxati noto'g'ri");
     }
     const items = Array.isArray(raw)
       ? raw.map((row) => ({
@@ -174,8 +174,18 @@ export async function applyInventoryAction(f: FormData) {
         }))
       : [];
     const operationId = safeOperationId(t(f, "operationId"));
-    await applyInventory({ companyId: u.companyId, userId: u.id, note: t(f, "note") || null, items, operationId });
-  }, `${back}?ok=${encodeURIComponent("Инвентаризация проведена")}`);
+    const startedAtRaw = t(f, "startedAt");
+    const startedAt = startedAtRaw ? new Date(startedAtRaw) : null;
+    await applyInventory({
+      companyId: u.companyId,
+      userId: u.id,
+      actorRole: u.role,
+      startedAt,
+      note: t(f, "note") || null,
+      items,
+      operationId,
+    });
+  }, `${back}?ok=${encodeURIComponent("Инвентаризация проведена / Inventarizatsiya o'tkazildi")}`);
 }
 
 // Отмена движения: встречная запись и пересчёт остатка в одной транзакции.
@@ -183,10 +193,18 @@ export async function cancelMovementAction(f: FormData) {
   const u = await need();
   const back = safeBack(t(f, "back"), "/movements");
   return run(back, async () => {
-    allow(u.role, ["owner", "warehouse"]);
+    allow(u.role, ["owner", "warehouse", "manager", "production"]);
     denyDemo(u.role);
-    await cancelMovement({ companyId: u.companyId, userId: u.id, movementId: t(f, "movementId") });
-  }, `${back}?ok=${encodeURIComponent("Движение отменено")}`);
+    const { startOfLocalDay } = await import("@/lib/time");
+    const todayStart = startOfLocalDay(new Date());
+    await cancelMovement({
+      companyId: u.companyId,
+      userId: u.id,
+      userRole: u.role,
+      movementId: t(f, "movementId"),
+      todayStart,
+    });
+  }, `${back}?ok=${encodeURIComponent("Движение отменено / Harakat bekor qilindi")}`);
 }
 
 export async function upsertReservationAction(f: FormData) {

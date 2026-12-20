@@ -3,9 +3,24 @@ import { execSync } from "node:child_process";
 import { prisma } from "../src/lib/db";
 import { addMovement, applyInventory, cancelMovement, AppError, DuplicateOperationError } from "../src/lib/movements";
 import { parseForecastSettings } from "../src/lib/settings";
+import { startOfLocalDay } from "../src/lib/time";
 
 let cid = "", uid = "", pid = "", otherCid = "", otherUid = "", otherPid = "";
 const qty = async () => (await prisma.stock.findUnique({ where: { productId: pid } }))?.quantity ?? 0;
+
+// Владелец не ограничен «сегодняшним» днём; роли и дату передаём явно.
+const cancel = (
+  movementId: string,
+  extra: Partial<{ userId: string; userRole: string; todayStart: Date }> = {},
+) =>
+  cancelMovement({
+    companyId: cid,
+    userId: uid,
+    userRole: "owner",
+    movementId,
+    todayStart: new Date(0),
+    ...extra,
+  });
 
 beforeAll(() => {
   execSync("npx prisma db push --skip-generate --force-reset", {
@@ -122,22 +137,53 @@ describe("инвентаризация", () => {
     ).rejects.toThrow(AppError);
     expect(await qty()).toBe(10);
   });
+
+  it("сотрудник не подтверждает инвентаризацию", async () => {
+    await expect(
+      applyInventory({
+        companyId: cid,
+        userId: uid,
+        actorRole: "warehouse",
+        items: [{ productId: pid, actualQty: 11 }],
+      }),
+    ).rejects.toThrow(/только владелец/);
+    expect(await prisma.inventorySession.count()).toBe(0);
+    expect(await qty()).toBe(10);
+  });
+
+  it("расход во время подсчёта не теряется", async () => {
+    const initial = await prisma.movement.findFirstOrThrow({ where: { type: "IN", quantity: 10 } });
+    const startedAt = new Date(initial.createdAt.getTime() + 1);
+    await addMovement({ companyId: cid, userId: uid, productId: pid, type: "OUT", quantity: 2 });
+    expect(await qty()).toBe(8);
+
+    await expect(
+      applyInventory({
+        companyId: cid,
+        userId: uid,
+        actorRole: "owner",
+        startedAt,
+        items: [{ productId: pid, actualQty: 10 }],
+      }),
+    ).rejects.toThrow(/После начала пересчёта/);
+    expect(await qty()).toBe(8);
+    expect(await prisma.movement.count({ where: { type: "OUT", quantity: 2 } })).toBe(1);
+    expect(await prisma.inventorySession.count()).toBe(0);
+  });
 });
 
 describe("отмена движений", () => {
   it("нельзя отменить встречную запись", async () => {
     const original = await addMovement({ companyId: cid, userId: uid, productId: pid, type: "OUT", quantity: 2 });
-    const reversal = await cancelMovement({ companyId: cid, userId: uid, movementId: original.id });
-    await expect(cancelMovement({ companyId: cid, userId: uid, movementId: reversal.id })).rejects.toThrow(/отмен/);
+    const reversal = await cancel(original.id);
+    await expect(cancel(reversal.id)).rejects.toThrow(/отмен/);
     expect(await prisma.movement.count({ where: { reversalOfId: original.id } })).toBe(1);
   });
 
   it("повторная отмена даёт понятную ошибку, а не 500", async () => {
     const original = await addMovement({ companyId: cid, userId: uid, productId: pid, type: "IN", quantity: 3 });
-    await cancelMovement({ companyId: cid, userId: uid, movementId: original.id });
-    await expect(cancelMovement({ companyId: cid, userId: uid, movementId: original.id })).rejects.toThrow(
-      /уже отменено/,
-    );
+    await cancel(original.id);
+    await expect(cancel(original.id)).rejects.toThrow(/уже отменено/);
     expect(await prisma.movement.count({ where: { reversalOfId: original.id } })).toBe(1);
   });
 
@@ -145,7 +191,7 @@ describe("отмена движений", () => {
     await addMovement({ companyId: cid, userId: uid, productId: pid, type: "OUT", quantity: 9 });
     expect(await qty()).toBe(1);
     const incoming = await prisma.movement.findFirstOrThrow({ where: { type: "IN", quantity: 10 } });
-    await expect(cancelMovement({ companyId: cid, userId: uid, movementId: incoming.id })).rejects.toThrow(AppError);
+    await expect(cancel(incoming.id)).rejects.toThrow(AppError);
     expect(await qty()).toBe(1);
     expect(await prisma.movement.count({ where: { reversalOfId: incoming.id } })).toBe(0);
   });
@@ -154,11 +200,23 @@ describe("отмена движений", () => {
     const foreign = await prisma.movement.create({
       data: { companyId: otherCid, productId: otherPid, type: "IN", quantity: 1, userId: otherUid },
     });
-    await expect(cancelMovement({ companyId: cid, userId: uid, movementId: foreign.id })).rejects.toThrow(AppError);
+    await expect(cancel(foreign.id)).rejects.toThrow(AppError);
     expect(await prisma.movement.count({ where: { reversalOfId: foreign.id } })).toBe(0);
   });
 
-  it("старое движение можно отменить: искусственного лимита в 24 часа нет", async () => {
+  it("сотрудник не отменяет чужую операцию", async () => {
+    const worker = await prisma.user.create({
+      data: { companyId: cid, name: "w", phone: "3", passwordHash: "x", role: "warehouse" },
+    });
+    const foreign = await addMovement({ companyId: cid, userId: worker.id, productId: pid, type: "IN", quantity: 2 });
+    await expect(
+      cancel(foreign.id, { userId: uid, userRole: "warehouse", todayStart: new Date(0) }),
+    ).rejects.toThrow(/только свою/);
+    expect(await prisma.movement.count({ where: { reversalOfId: foreign.id } })).toBe(0);
+    expect(await qty()).toBe(12);
+  });
+
+  it("сотрудник не отменяет свою старую операцию", async () => {
     const old = await prisma.movement.create({
       data: {
         companyId: cid,
@@ -169,7 +227,24 @@ describe("отмена движений", () => {
         createdAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000),
       },
     });
-    const reversal = await cancelMovement({ companyId: cid, userId: uid, movementId: old.id });
+    await expect(cancel(old.id, { userRole: "warehouse", todayStart: startOfLocalDay(new Date()) })).rejects.toThrow(
+      /сегодняшнюю/,
+    );
+    expect(await prisma.movement.count({ where: { reversalOfId: old.id } })).toBe(0);
+  });
+
+  it("владелец отменяет старое движение: искусственного лимита в 24 часа нет", async () => {
+    const old = await prisma.movement.create({
+      data: {
+        companyId: cid,
+        productId: pid,
+        type: "IN",
+        quantity: 2,
+        userId: uid,
+        createdAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000),
+      },
+    });
+    const reversal = await cancel(old.id);
     expect(reversal).toMatchObject({ kind: "reversal", reversalOfId: old.id, type: "OUT", quantity: 2 });
     expect(await qty()).toBe(8);
   });

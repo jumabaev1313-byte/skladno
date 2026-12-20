@@ -175,6 +175,8 @@ export async function addMovement(a: MovementInput) {
 export type InventoryInput = {
   companyId: string;
   userId: string;
+  actorRole?: string;
+  startedAt?: Date | null;
   note?: string | null;
   items: { productId: string; actualQty: number }[];
   operationId?: string | null;
@@ -189,6 +191,16 @@ function sameInventory(a: InventoryInput, b: { items: Array<{ productId: string;
 // Инвентаризация: сервер сам перечитывает остатки и считает расхождение.
 // Клиентские systemQty/difference в items не принимаются.
 export async function applyInventory(a: InventoryInput) {
+  if (a.actorRole && a.actorRole !== "owner")
+    throw new AppError("Подтвердить инвентаризацию может только владелец / Inventarizatsiyani faqat egasi tasdiqlaydi");
+  if (a.startedAt && !Number.isNaN(a.startedAt.getTime())) {
+    const moved = await prisma.movement.findFirst({
+      where: { companyId: a.companyId, createdAt: { gt: a.startedAt } },
+      select: { id: true },
+    });
+    if (moved)
+      throw new AppError("После начала пересчёта были движения. Обновите страницу и проверьте количества. / Hisoblash boshlanganidan keyin harakatlar bo'ldi. Sahifani yangilang.");
+  }
   if (a.items.length === 0) throw new AppError("Выберите хотя бы один товар для инвентаризации");
   const seen = new Set<string>();
   for (const item of a.items) {
@@ -271,7 +283,9 @@ export async function applyInventory(a: InventoryInput) {
 export type CancelMovementInput = {
   companyId: string;
   userId: string;
+  userRole: string;
   movementId: string;
+  todayStart: Date;
 };
 
 // Отмена движения создаёт встречную запись и не удаляет историю.
@@ -281,17 +295,26 @@ export async function cancelMovement(a: CancelMovementInput) {
       where: { id: a.movementId, companyId: a.companyId },
       include: { reversedBy: { select: { id: true } } },
     });
-    if (!original) throw new AppError("Движение не найдено");
+    if (!original) throw new AppError("Движение не найдено / Harakat topilmadi");
     if (original.kind === "reversal" || original.reversalOfId) {
-      throw new AppError("Нельзя отменить отмену движения");
+      throw new AppError("Нельзя отменить отмену движения / Bekor qilish harakatini bekor qilib bo'lmaydi");
     }
-    if (original.reversedBy) throw new AppError("Это движение уже отменено");
+    if (original.reversedBy) throw new AppError("Это движение уже отменено / Bu harakat allaqachon bekor qilingan");
+
+    if (a.userRole !== "owner") {
+      if (original.userId !== a.userId) {
+        throw new AppError("Можно отменить только свою операцию / Faqat o'z amalingizni bekor qilishingiz mumkin");
+      }
+      if (original.createdAt < a.todayStart) {
+        throw new AppError("Сотрудник может отменить только сегодняшнюю операцию / Xodim faqat bugungi amalni bekor qilishi mumkin");
+      }
+    }
 
     const product = await tx.product.findFirst({
       where: { id: original.productId, companyId: a.companyId, isArchived: false },
       select: { id: true, name: true },
     });
-    if (!product) throw new AppError("Товар не найден");
+    if (!product) throw new AppError("Товар не найден / Tovar topilmadi");
 
     const type = original.type === "IN" ? "OUT" : "IN";
     try {
@@ -308,7 +331,7 @@ export async function cancelMovement(a: CancelMovementInput) {
       }, product, false);
     } catch (error) {
       // Уникальный reversalOfId защищает от двойной отмены при гонке запросов.
-      if ((error as { code?: string }).code === "P2002") throw new AppError("Это движение уже отменено");
+      if ((error as { code?: string }).code === "P2002") throw new AppError("Это движение уже отменено / Bu harakat allaqachon bekor qilingan");
       throw error;
     }
   });
