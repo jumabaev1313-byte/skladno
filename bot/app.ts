@@ -401,6 +401,23 @@ function splitLines(lines: string[], max = 3600) {
   return chunks;
 }
 
+async function editOrReply(
+  ctx: Context,
+  text: string,
+  keyboard: InlineKeyboard | undefined,
+  edit: boolean,
+) {
+  if (!edit) return ctx.reply(text, keyboard ? { reply_markup: keyboard } : undefined);
+  try {
+    return await ctx.editMessageText(text, { reply_markup: keyboard });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    // Нажатие той же кнопки часто даёт одинаковый текст/клавиатуру.
+    if (msg.includes("message is not modified")) return "not_modified";
+    throw error;
+  }
+}
+
 async function sendStock(ctx: Context, user: NonNullable<Awaited<ReturnType<typeof userOf>>>, edit = false) {
   const lang = langOf(user);
   const s = S[lang];
@@ -410,7 +427,7 @@ async function sendStock(ctx: Context, user: NonNullable<Awaited<ReturnType<type
     orderBy: { name: "asc" },
   });
   if (products.length === 0) {
-    if (edit) return ctx.editMessageText(s.empty, { reply_markup: menu(lang) });
+    if (edit) return editOrReply(ctx, s.empty, menu(lang), true);
     return mainMenu(ctx, s.empty, lang);
   }
 
@@ -437,7 +454,7 @@ async function sendStock(ctx: Context, user: NonNullable<Awaited<ReturnType<type
   for (let i = 0; i < chunks.length; i += 1) {
     const text = i === 0 ? `${s.stockTitle} · ${products.length}\n\n${chunks[i]}` : chunks[i];
     const keyboard = i === chunks.length - 1 ? menu(lang) : undefined;
-    if (edit && i === 0) await ctx.editMessageText(text, { reply_markup: keyboard });
+    if (edit && i === 0) await editOrReply(ctx, text, keyboard, true);
     else await ctx.reply(text, keyboard ? { reply_markup: keyboard } : undefined);
   }
 }
@@ -668,10 +685,18 @@ bot.callbackQuery("m:cancel", async (ctx) => {
 });
 
 bot.callbackQuery("m:stock", async (ctx) => {
-  await ctx.answerCallbackQuery().catch(() => undefined);
   const user = await userOf(ctx.from.id);
-  if (!user) return ctx.reply(S.ru.startHelp);
-  return sendStock(ctx, user, true);
+  if (!user) {
+    await ctx.answerCallbackQuery().catch(() => undefined);
+    return ctx.reply(S.ru.startHelp);
+  }
+  const res = await sendStock(ctx, user, true);
+  if (res === "not_modified") {
+    const note = langOf(user) === "uz" ? "Qoldiqlar dolzarb" : "Остатки актуальны";
+    await ctx.answerCallbackQuery({ text: note }).catch(() => undefined);
+    return;
+  }
+  await ctx.answerCallbackQuery().catch(() => undefined);
 });
 
 bot.callbackQuery("m:in", async (ctx) => {
