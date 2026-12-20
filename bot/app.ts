@@ -454,8 +454,12 @@ async function sendStock(ctx: Context, user: NonNullable<Awaited<ReturnType<type
   for (let i = 0; i < chunks.length; i += 1) {
     const text = i === 0 ? `${s.stockTitle} · ${products.length}\n\n${chunks[i]}` : chunks[i];
     const keyboard = i === chunks.length - 1 ? menu(lang) : undefined;
-    if (edit && i === 0) await editOrReply(ctx, text, keyboard, true);
-    else await ctx.reply(text, keyboard ? { reply_markup: keyboard } : undefined);
+    if (edit && i === 0) {
+      const res = await editOrReply(ctx, text, keyboard, true);
+      if (res === "not_modified") return "not_modified";
+    } else {
+      await ctx.reply(text, keyboard ? { reply_markup: keyboard } : undefined);
+    }
   }
 }
 
