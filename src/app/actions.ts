@@ -5,7 +5,10 @@ import { randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { setSession, clearSession, need } from "@/lib/session";
 import { addMovement, applyInventory, cancelMovement, AppError, DuplicateOperationError } from "@/lib/movements";
-import { deleteReservation, upsertReservation } from "@/lib/reservations";
+import { deleteReservation, releaseOrderReservations, upsertOrderItem, upsertReservation } from "@/lib/reservations";
+import { returnMovement } from "@/lib/returns";
+import { addMovementInUnit } from "@/lib/units";
+import { startOfLocalDay } from "@/lib/time";
 import { isBarcodeConflict, normalizeBarcode } from "@/lib/products";
 import { parseForecastSettings } from "@/lib/settings";
 import { phoneKey, phoneVariants, normalizePhone } from "@/lib/phone";
@@ -68,6 +71,28 @@ const asMoney = (value: string) => {
   return Number.isSafeInteger(n) ? n : NaN;
 };
 
+// №2: «упаковка=10», «метр:2», «хлыст=6». Дробный коэффициент не округляется.
+function parseUnitConversions(raw: string) {
+  const lines = raw.split(/[\n;,]+/).map((x) => x.trim()).filter(Boolean);
+  const seen = new Set<string>();
+  return lines.map((line) => {
+    const m = line.match(/^(.+?)\s*[=:]\s*(\d+)$/u);
+    if (!m) {
+      throw new AppError(`Неверный формат коэффициента: «${line}». Пример: упаковка=10 / ${line} uchun koeffitsiyent formati noto'g'ri`);
+    }
+    const unit = m[1].trim();
+    const factor = Number(m[2]);
+    if (!unit) throw new AppError("Укажите единицу для коэффициента / Koeffitsiyent uchun birlikni ko'rsating");
+    if (!Number.isSafeInteger(factor) || factor <= 0) {
+      throw new AppError("Коэффициент должен быть целым числом больше нуля / Koeffitsiyent butun son bo'lishi kerak");
+    }
+    const key = unit.toLocaleLowerCase();
+    if (seen.has(key)) throw new AppError(`Единица «${unit}» указана дважды / ${unit} ikki marta kiritilgan`);
+    seen.add(key);
+    return { unit, factor };
+  });
+}
+
 export async function registerAction(f: FormData) {
   return run("/register", async () => {
     const company = t(f, "company"), name = t(f, "name"), phoneRaw = t(f, "phone"), pw = t(f, "password");
@@ -128,23 +153,25 @@ async function move(type: "IN" | "OUT", f: FormData) {
     allow(u.role, type === "IN" ? ["owner", "warehouse"] : ["owner", "warehouse", "production", "manager"]);
     const productId = t(f, "productId");
     const quantity = Number(t(f, "quantity"));
+    const unit = t(f, "unit") || "шт.";
     const orderId = t(f, "orderId") || null;
     const reason = t(f, "reason");
     const note = t(f, "note");
-    const finalNote = type === "OUT" && !orderId && reason ? `${reason}${note ? ` · ${note}` : ""}` : note || null;
+    const finalNote = type === "OUT" && !orderId && reason ? `${reason}${note ? ` — ${note}` : ""}` : note || null;
     const operationId = safeOperationId(t(f, "operationId"));
-    await addMovement({
+    const amount = await addMovementInUnit({
       companyId: u.companyId,
       userId: u.id,
       productId,
       type,
       quantity,
+      unit,
       orderId,
       note: finalNote,
       operationId,
     });
-    await notifyLowStockAfterMove({ companyId: u.companyId, productId, type, quantity, actorId: u.id });
-  }, `${back}&ok=${encodeURIComponent(type === "IN" ? "Приход записан" : "Расход записан")}`);
+    await notifyLowStockAfterMove({ companyId: u.companyId, productId, type, quantity: amount.quantity, actorId: u.id });
+  }, `${back}&ok=${encodeURIComponent(type === "IN" ? "Приход записан / Kirim saqlandi" : "Расход записан / Chiqim saqlandi")}`);
 }
 
 export async function receiptAction(f: FormData) {
@@ -207,6 +234,35 @@ export async function cancelMovementAction(f: FormData) {
   }, `${back}?ok=${encodeURIComponent("Движение отменено / Harakat bekor qilindi")}`);
 }
 
+export async function returnMovementAction(f: FormData) {
+  const u = await need();
+  const back = safeBack(t(f, "back"), "/movements");
+  return run(back, async () => {
+    allow(u.role, ["owner", "warehouse", "manager", "production"]);
+    denyDemo(u.role);
+    const quantity = Number(t(f, "quantity"));
+    const reason = t(f, "reason");
+    const note = t(f, "note") || null;
+    const movementId = t(f, "movementId") || null;
+    const orderId = t(f, "orderId") || null;
+    const productId = t(f, "productId") || null;
+    const operationId = safeOperationId(t(f, "operationId"));
+    await returnMovement({
+      companyId: u.companyId,
+      userId: u.id,
+      userRole: u.role,
+      todayStart: startOfLocalDay(new Date()),
+      movementId,
+      orderId,
+      productId,
+      quantity,
+      reason,
+      note,
+      operationId,
+    });
+  }, `${back}?ok=${encodeURIComponent("Возврат оформлен / Qaytarish qayd etildi")}`);
+}
+
 export async function upsertReservationAction(f: FormData) {
   const u = await need();
   const back = safeBack(t(f, "back"), "/orders");
@@ -218,8 +274,33 @@ export async function upsertReservationAction(f: FormData) {
       orderId: t(f, "orderId"),
       productId: t(f, "productId"),
       quantity: asInt(t(f, "quantity"), NaN),
+      orderItemId: t(f, "orderItemId") || null,
     });
-  }, `${back}?ok=${encodeURIComponent("Резерв сохранён")}`);
+  }, `${back}?ok=${encodeURIComponent("Резерв сохранён / Rezerv saqlandi")}`);
+}
+
+// Позиция заказа и резерв сохраняются одной серверной операцией: нельзя
+// зарезервировать больше свободного остатка (проверка в upsertReservation).
+export async function upsertOrderItemWithReservationAction(f: FormData) {
+  const u = await need();
+  const orderId = t(f, "orderId");
+  const back = safeBack(t(f, "back"), `/orders/${orderId}`);
+  return run(back, async () => {
+    allow(u.role, ["owner", "manager"]);
+    denyDemo(u.role);
+    const productId = t(f, "productId");
+    const quantity = asInt(t(f, "quantity"), NaN);
+    const reserveRaw = t(f, "reserveQuantity");
+    const reserveQuantity = reserveRaw ? asInt(reserveRaw, NaN) : quantity;
+    const item = await upsertOrderItem({ companyId: u.companyId, orderId, productId, quantity });
+    await upsertReservation({
+      companyId: u.companyId,
+      orderId,
+      productId,
+      quantity: reserveQuantity,
+      orderItemId: item.id,
+    });
+  }, `${back}?ok=${encodeURIComponent("Позиция и резерв сохранены / Pozitsiya va rezerv saqlandi")}`);
 }
 
 export async function deleteReservationAction(f: FormData) {
@@ -240,6 +321,11 @@ export async function addProductAction(f: FormData) {
     if (!name || !Number.isFinite(min) || min < 0)
       throw new AppError("Укажите название и минимальный остаток (целое число, не меньше 0)");
     const unit = t(f, "unit") || "шт.";
+    const baseUnit = t(f, "baseUnit") || unit;
+    const conversions = parseUnitConversions(t(f, "unitConversions"));
+    if (conversions.some((c) => c.unit.toLocaleLowerCase() === baseUnit.toLocaleLowerCase())) {
+      throw new AppError("Базовая единица уже имеет коэффициент 1 / Asosiy birlik uchun koeffitsiyent 1");
+    }
     const code = t(f, "code") || null;
     const barcode = normalizeBarcode(t(f, "barcode"));
     const category = t(f, "category") || null;
@@ -254,10 +340,13 @@ export async function addProductAction(f: FormData) {
     try {
       p = await prisma.product.create({
         data: {
-          companyId: u.companyId, name, code, barcode, category, unit, minStock: min,
+          companyId: u.companyId, name, code, barcode, category, unit, baseUnit, minStock: min,
           targetStock: target > 0 ? target : null,
           purchasePrice: purchasePrice > 0 ? purchasePrice : null,
           salePrice: salePrice > 0 ? salePrice : null,
+          unitConversions: conversions.length
+            ? { create: conversions.map((c) => ({ companyId: u.companyId, unit: c.unit, factor: c.factor })) }
+            : undefined,
         },
       });
     } catch (e) {
@@ -281,6 +370,11 @@ export async function updateProductAction(f: FormData) {
     if (!name || !Number.isFinite(min) || min < 0)
       throw new AppError("Укажите название и минимальный остаток (целое число, не меньше 0)");
     const unit = t(f, "unit") || "шт.";
+    const baseUnit = t(f, "baseUnit") || unit;
+    const conversions = parseUnitConversions(t(f, "unitConversions"));
+    if (conversions.some((c) => c.unit.toLocaleLowerCase() === baseUnit.toLocaleLowerCase())) {
+      throw new AppError("Базовая единица уже имеет коэффициент 1 / Asosiy birlik uchun koeffitsiyent 1");
+    }
     const barcode = normalizeBarcode(t(f, "barcode"));
     const target = asInt(t(f, "targetStock") || "0", 0);
     if (!Number.isFinite(target) || target < 0) throw new AppError("Целевой запас — целое число, не меньше 0");
@@ -292,7 +386,7 @@ export async function updateProductAction(f: FormData) {
       r = await prisma.product.updateMany({
         where: { id, companyId: u.companyId },
         data: {
-          name, code: t(f, "code") || null, barcode, category: t(f, "category") || null, unit, minStock: min,
+          name, code: t(f, "code") || null, barcode, category: t(f, "category") || null, unit, baseUnit, minStock: min,
           targetStock: target > 0 ? target : null,
           purchasePrice: purchasePrice > 0 ? purchasePrice : null,
           salePrice: salePrice > 0 ? salePrice : null,
@@ -303,6 +397,14 @@ export async function updateProductAction(f: FormData) {
       throw e;
     }
     if (r.count !== 1) throw new AppError("Товар не найден");
+    await prisma.$transaction(async (tx) => {
+      await tx.unitConversion.deleteMany({ where: { companyId: u.companyId, productId: id } });
+      if (conversions.length) {
+        await tx.unitConversion.createMany({
+          data: conversions.map((c) => ({ companyId: u.companyId, productId: id, unit: c.unit, factor: c.factor })),
+        });
+      }
+    }, { timeout: 30000 });
   }, `${back}?ok=${encodeURIComponent("Товар обновлён")}`);
 }
 
@@ -392,10 +494,13 @@ export async function setOrderStatusAction(f: FormData) {
   return run(`/orders/${id}`, async () => {
     allow(u.role, ["owner", "manager"]);
     const status = t(f, "status");
-    if (!ORDER_STATUSES.includes(status as (typeof ORDER_STATUSES)[number])) throw new AppError("Неизвестный статус");
+    if (!ORDER_STATUSES.includes(status as (typeof ORDER_STATUSES)[number])) throw new AppError("Некорректный статус / Noto'g'ri status");
     const r = await prisma.order.updateMany({ where: { id, companyId: u.companyId }, data: { status } });
-    if (r.count !== 1) throw new AppError("Заказ не найден");
-  }, `/orders/${id}?ok=${encodeURIComponent("Статус обновлён")}`);
+    if (r.count !== 1) throw new AppError("Заказ не найден / Buyurtma topilmadi");
+    if (status === "cancelled") {
+      await releaseOrderReservations({ companyId: u.companyId, orderId: id });
+    }
+  }, `/orders/${id}?ok=${encodeURIComponent("Статус обновлён / Status yangilandi")}`);
 }
 
 export async function updateCompanyAction(f: FormData) {

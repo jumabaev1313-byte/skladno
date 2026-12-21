@@ -12,9 +12,9 @@ export class DuplicateOperationError extends Error {
 
 export const ACTIVE_ORDER_STATUSES = ["in_work", "ready"] as const;
 
-export type MovementKind = "normal" | "inventory" | "reversal";
+export type MovementKind = "normal" | "inventory" | "reversal" | "return";
 
-type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+export type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
 export type MovementInput = {
   companyId: string;
@@ -28,6 +28,8 @@ export type MovementInput = {
   kind?: MovementKind;
   inventorySessionId?: string | null;
   reversalOfId?: string | null;
+  returnOfId?: string | null;
+  reason?: string | null;
   // Ключ идемпотентности (web-форма / бот). Повтор с тем же ключом и теми же
   // параметрами не создаёт вторую запись. Повтор с другим смыслом — ошибка.
   operationId?: string | null;
@@ -38,13 +40,15 @@ function normalizeOperationId(value?: string | null) {
   return v ? v : null;
 }
 
-function sameMovement(a: MovementInput, b: { productId: string; type: string; quantity: number; orderId: string | null; kind: string }) {
+function sameMovement(a: MovementInput, b: { productId: string; type: string; quantity: number; orderId: string | null; kind: string; returnOfId?: string | null; reason?: string | null }) {
   return (
     a.productId === b.productId &&
     a.type === b.type &&
     a.quantity === b.quantity &&
     (a.orderId || null) === (b.orderId || null) &&
-    (a.kind ?? "normal") === b.kind
+    (a.kind ?? "normal") === b.kind &&
+    (a.returnOfId || null) === (b.returnOfId || null) &&
+    (a.reason || null) === (b.reason || null)
   );
 }
 
@@ -67,6 +71,26 @@ function isMissingOperationIdColumn(error: unknown) {
 
 function assertQty(q: number) {
   if (!Number.isSafeInteger(q) || q <= 0) throw new AppError("Количество должно быть целым числом больше нуля");
+}
+
+function isSqlite() {
+  return String(process.env.DATABASE_URL ?? "").startsWith("file:");
+}
+
+// Блокировки строк нужны только на Postgres: SQLite сериализует транзакции сам.
+export async function lockStockForUpdate(tx: Tx, productId: string) {
+  if (isSqlite()) return;
+  await tx.$queryRaw`SELECT "productId" FROM "Stock" WHERE "productId" = ${productId} FOR UPDATE`;
+}
+
+export async function lockReservationRowsForUpdate(tx: Tx, companyId: string, productId: string) {
+  if (isSqlite()) return;
+  await tx.$queryRaw`SELECT "id" FROM "Reservation" WHERE "companyId" = ${companyId} AND "productId" = ${productId} FOR UPDATE`;
+}
+
+export async function lockMovementForUpdate(tx: Tx, movementId: string) {
+  if (isSqlite()) return;
+  await tx.$queryRaw`SELECT "id" FROM "Movement" WHERE "id" = ${movementId} FOR UPDATE`;
 }
 
 async function applyStockDelta(
@@ -92,7 +116,7 @@ async function applyStockDelta(
 
 // Единственная запись движения и изменения остатка. Вызывается только внутри
 // транзакции — обычное движение, инвентаризация и отмена идут через неё.
-async function recordMovement(
+export async function recordMovement(
   tx: Tx,
   a: MovementInput,
   knownProduct?: { id: string; name: string },
@@ -128,7 +152,54 @@ async function recordMovement(
     }
   }
 
+  // Блокируем остаток и резервы до чтения: две параллельные операции не должны
+  // увидеть один и тот же свободный остаток.
+  await lockStockForUpdate(tx, product.id);
+
+  let ownReservation: { id: string; quantity: number } | null = null;
+  let consumeReservation = 0;
+  if (a.type === "OUT" && validateOrder && a.orderId) {
+    await lockReservationRowsForUpdate(tx, a.companyId, product.id);
+    const reservations = await tx.reservation.findMany({
+      where: {
+        companyId: a.companyId,
+        productId: product.id,
+        order: { status: { in: [...ACTIVE_ORDER_STATUSES] } },
+      },
+      select: { id: true, orderId: true, quantity: true },
+    });
+    const stockRow = await tx.stock.findUnique({
+      where: { productId: product.id },
+      select: { quantity: true },
+    });
+    const reserved = reservations.reduce((sum, r) => sum + r.quantity, 0);
+    const onHand = stockRow?.quantity ?? 0;
+    ownReservation = reservations.find((r) => r.orderId === a.orderId) ?? null;
+    const availableForOrder = onHand - reserved + (ownReservation?.quantity ?? 0);
+    if (q > availableForOrder) {
+      throw new AppError(
+        `Недостаточно свободного остатка: «${product.name}». На складе ${onHand}, резерв ${reserved}, из них под этот заказ ${ownReservation?.quantity ?? 0}. / Yetarli bo'sh qoldiq yo'q`,
+      );
+    }
+    if (ownReservation) consumeReservation = Math.min(q, ownReservation.quantity);
+  }
+
   await applyStockDelta(tx, product, a.type, q);
+
+  if (consumeReservation > 0 && ownReservation) {
+    if (consumeReservation === ownReservation.quantity) {
+      await tx.reservation.deleteMany({ where: { id: ownReservation.id, companyId: a.companyId } });
+    } else {
+      const updated = await tx.reservation.updateMany({
+        where: { id: ownReservation.id, companyId: a.companyId, quantity: { gte: consumeReservation } },
+        data: { quantity: { decrement: consumeReservation } },
+      });
+      if (updated.count !== 1) {
+        throw new AppError("Резерв изменился одновременно с расходом. Повторите операцию. / Zaxira bir vaqtda o'zgardi. Qayta urining.");
+      }
+    }
+  }
+
   return tx.movement.create({
     data: {
       companyId: a.companyId,
@@ -142,6 +213,8 @@ async function recordMovement(
       kind: a.kind ?? "normal",
       inventorySessionId: a.inventorySessionId || null,
       reversalOfId: a.reversalOfId || null,
+      returnOfId: a.returnOfId || null,
+      reason: a.reason || null,
       ...(operationId ? { operationId } : {}),
     },
   });
@@ -150,7 +223,7 @@ async function recordMovement(
 export async function addMovement(a: MovementInput) {
   const operationId = normalizeOperationId(a.operationId);
   try {
-    return await prisma.$transaction((tx) => recordMovement(tx, a));
+    return await prisma.$transaction((tx) => recordMovement(tx, a), { timeout: 30000 });
   } catch (error) {
     // Гонка: параллельный дубль упёрся в unique(companyId,operationId).
     // Перечитываем вне транзакции: в Postgres после ошибки транзакция не годится
@@ -165,7 +238,7 @@ export async function addMovement(a: MovementInput) {
     // Миграция ещё не применена: повторяем всю операцию без ключа, чтобы не
     // ронять учёт. Внутри уже прерванной транзакции это делать нельзя.
     if (operationId && isMissingOperationIdColumn(error)) {
-      return prisma.$transaction((tx) => recordMovement(tx, { ...a, operationId: null }));
+      return prisma.$transaction((tx) => recordMovement(tx, { ...a, operationId: null }), { timeout: 30000 });
     }
     if (a.reversalOfId && isUniqueError(error)) throw new AppError("Это движение уже отменено");
     throw error;
@@ -263,7 +336,7 @@ export async function applyInventory(a: InventoryInput) {
       }
 
       return { sessionId: session.id, changed };
-    });
+    }, { timeout: 30000 });
   } catch (error) {
     if (operationId && isUniqueError(error)) {
       const existing = await prisma.inventorySession.findUnique({
@@ -296,10 +369,33 @@ export async function cancelMovement(a: CancelMovementInput) {
       include: { reversedBy: { select: { id: true } } },
     });
     if (!original) throw new AppError("Движение не найдено / Harakat topilmadi");
+    await lockMovementForUpdate(tx, original.id);
+    await lockStockForUpdate(tx, original.productId);
     if (original.kind === "reversal" || original.reversalOfId) {
       throw new AppError("Нельзя отменить отмену движения / Bekor qilish harakatini bekor qilib bo'lmaydi");
     }
     if (original.reversedBy) throw new AppError("Это движение уже отменено / Bu harakat allaqachon bekor qilingan");
+
+    if (original.kind === "normal" && original.type === "OUT") {
+      const returns = await tx.movement.findMany({
+        where: { companyId: a.companyId, returnOfId: original.id, kind: "return" },
+        select: { id: true, quantity: true },
+      });
+      const cancelledReturns = returns.length
+        ? await tx.movement.aggregate({
+            where: {
+              companyId: a.companyId,
+              reversalOfId: { in: returns.map((r) => r.id) },
+              kind: "reversal",
+            },
+            _sum: { quantity: true },
+          })
+        : null;
+      const netReturned = returns.reduce((sum, r) => sum + r.quantity, 0) - (cancelledReturns?._sum.quantity ?? 0);
+      if (netReturned > 0) {
+        throw new AppError("Расход с возвратами нельзя отменить целиком. Сначала отмените возвраты. / Qaytarishlari bor harakatni to'liq bekor qilib bo'lmaydi. Avval qaytarishlarni bekor qiling.");
+      }
+    }
 
     if (a.userRole !== "owner") {
       if (original.userId !== a.userId) {
@@ -325,14 +421,18 @@ export async function cancelMovement(a: CancelMovementInput) {
         type,
         quantity: original.quantity,
         orderId: original.orderId,
-        note: `Отмена движения #${original.id.slice(-6)}`,
+        note: original.kind === "return"
+          ? `Отмена возврата #${original.id.slice(-6)}`
+          : `Отмена движения #${original.id.slice(-6)}`,
         kind: "reversal",
         reversalOfId: original.id,
+        returnOfId: original.kind === "return" ? original.returnOfId : null,
+        reason: original.kind === "return" ? "Отмена возврата / Qaytarishni bekor qilish" : null,
       }, product, false);
     } catch (error) {
       // Уникальный reversalOfId защищает от двойной отмены при гонке запросов.
       if ((error as { code?: string }).code === "P2002") throw new AppError("Это движение уже отменено / Bu harakat allaqachon bekor qilingan");
       throw error;
     }
-  });
+  }, { timeout: 30000 });
 }

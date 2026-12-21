@@ -6,14 +6,17 @@ import {
   deleteReservation,
   getAvailableStock,
   getAvailableStockMap,
+  releaseOrderReservations,
+  upsertOrderItem,
   upsertReservation,
 } from "../src/lib/reservations";
 
 let cid = "", uid = "", pid = "", pid2 = "", orderId = "", closedOrderId = "";
 let otherCid = "", otherUid = "", otherPid = "", otherOrderId = "";
+const qty = async () => (await prisma.stock.findUnique({ where: { productId: pid } }))?.quantity ?? 0;
 
 beforeAll(() => {
-  execSync("npx prisma db push --skip-generate --force-reset", {
+  execSync("node node_modules/prisma/build/index.js db push --skip-generate --force-reset", {
     env: { ...process.env, DATABASE_URL: "file:./test.db" },
     stdio: "pipe",
   });
@@ -135,5 +138,51 @@ describe("создание и изменение резерва", () => {
       upsertReservation({ companyId: cid, orderId, productId: pid, quantity: 0 }),
     ).rejects.toThrow(AppError);
     expect(await prisma.reservation.count()).toBe(0);
+  });
+});
+
+describe("резерв и расход", () => {
+  it("расход не трогает чужой резерв", async () => {
+    await upsertReservation({ companyId: cid, orderId, productId: pid, quantity: 8 });
+    const order2 = await prisma.order.create({ data: { companyId: cid, number: "3", clientName: "К3" } });
+    await expect(addMovement({ companyId: cid, userId: uid, productId: pid, type: "OUT", quantity: 3, orderId: order2.id })).rejects.toThrow(/свободно|резерв/);
+    expect(await qty()).toBe(10);
+    expect(await prisma.reservation.findFirstOrThrow({ where: { orderId } }).then((r) => r.quantity)).toBe(8);
+  });
+
+  it("расход по своему заказу списывает собственный резерв", async () => {
+    await upsertReservation({ companyId: cid, orderId, productId: pid, quantity: 8 });
+    await addMovement({ companyId: cid, userId: uid, productId: pid, type: "OUT", quantity: 3, orderId });
+    expect(await prisma.reservation.findFirstOrThrow({ where: { orderId, productId: pid } }).then((r) => r.quantity)).toBe(5);
+    expect(await prisma.stock.findUniqueOrThrow({ where: { productId: pid } }).then((s) => s.quantity)).toBe(7);
+    expect(await getAvailableStock(cid, pid)).toEqual({ stock: 7, reserved: 5, available: 2 });
+  });
+
+  it("отмена заказа снимает резерв", async () => {
+    await upsertReservation({ companyId: cid, orderId, productId: pid, quantity: 4 });
+    expect((await getAvailableStock(cid, pid)).available).toBe(6);
+    await releaseOrderReservations({ companyId: cid, orderId });
+    expect(await prisma.reservation.count({ where: { orderId } })).toBe(0);
+    expect((await getAvailableStock(cid, pid)).available).toBe(10);
+  });
+
+  it("резерв привязывается к позиции заказа", async () => {
+    const item = await upsertOrderItem({ companyId: cid, orderId, productId: pid, quantity: 6 });
+    const r = await upsertReservation({ companyId: cid, orderId, productId: pid, quantity: 4, orderItemId: item.id });
+    expect(r.orderItemId).toBe(item.id);
+    await upsertOrderItem({ companyId: cid, orderId, productId: pid, quantity: 5 });
+    expect(await prisma.orderItem.count({ where: { orderId, productId: pid } })).toBe(1);
+    await expect(upsertReservation({ companyId: cid, orderId: otherOrderId, productId: pid, quantity: 1, orderItemId: item.id })).rejects.toThrow(AppError);
+  });
+
+  it("гонка двух резервов не превышает свободный остаток", async () => {
+    const order2 = await prisma.order.create({ data: { companyId: cid, number: "3", clientName: "К3" } });
+    const res = await Promise.allSettled([
+      upsertReservation({ companyId: cid, orderId, productId: pid, quantity: 8 }),
+      upsertReservation({ companyId: cid, orderId: order2.id, productId: pid, quantity: 8 }),
+    ]);
+    expect(res.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect((await getAvailableStock(cid, pid)).reserved).toBe(8);
+    expect((await getAvailableStock(cid, pid)).available).toBeGreaterThanOrEqual(0);
   });
 });

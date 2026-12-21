@@ -17,6 +17,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
     where: { id, companyId: u.companyId },
     include: {
       stock: true,
+      unitConversions: { orderBy: { unit: "asc" } },
       movements: { include: { user: true, order: true }, orderBy: { createdAt: "desc" }, take: 8 },
     },
   });
@@ -111,6 +112,8 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
               <dt>Код</dt><dd>{p.code || "—"}</dd>
               <dt>Категория</dt><dd>{p.category || "Другое"}</dd>
               <dt>Единица</dt><dd>{p.unit}</dd>
+              <dt>Базовая единица</dt><dd>{p.baseUnit || p.unit}</dd>
+              <dt>Коэффициенты</dt><dd>{p.unitConversions.length ? p.unitConversions.map((c) => `${c.unit}=${c.factor}`).join(", ") : "—"}</dd>
               <dt>Остаток</dt><dd>{qty}</dd>
               <dt>Минимум</dt><dd>{p.minStock}</dd>
               <dt>Целевой запас</dt><dd>{p.targetStock ?? "—"}</dd>
@@ -189,6 +192,22 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                 <div className="field">
                   <label>Минимальный остаток</label>
                   <input className="input" name="minStock" type="number" min="0" step="1" defaultValue={p.minStock} />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="field">
+                  <label>Базовая единица / Asosiy birlik</label>
+                  <input className="input" name="baseUnit" defaultValue={p.baseUnit || p.unit} placeholder="шт., м, кг" />
+                </div>
+                <div className="field">
+                  <label>Коэффициенты / Koeffitsiyentlar</label>
+                  <input
+                    className="input"
+                    name="unitConversions"
+                    defaultValue={p.unitConversions.map((c) => `${c.unit}=${c.factor}`).join(", ")}
+                    placeholder="упаковка=10, метр=2, хлыст=6"
+                  />
+                  <div className="small muted">Строка на единицу: сколько базовых единиц в одной. Изменения не пересчитывают прошлое.</div>
                 </div>
               </div>
               <div className="form-row three">

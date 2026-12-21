@@ -209,6 +209,17 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                 <input className="input" name="minStock" type="number" min="0" step="1" placeholder="0" />
               </div>
             </div>
+            <div className="form-row">
+              <div className="field">
+                <label>Базовая единица / Asosiy birlik</label>
+                <input className="input" name="baseUnit" placeholder="шт., м, кг" defaultValue="шт." />
+              </div>
+              <div className="field">
+                <label>Коэффициенты / Koeffitsiyentlar</label>
+                <input className="input" name="unitConversions" placeholder="упаковка=10, метр=2, хлыст=6" />
+                <div className="small muted">Одна строка на единицу: сколько базовых единиц в одной единице ввода. Дроби отклоняются.</div>
+              </div>
+            </div>
             <div className="field" style={{ maxWidth: 240 }}>
               <label>Начальный остаток</label>
               <input className="input" name="initial" type="number" min="0" step="1" placeholder="0" />

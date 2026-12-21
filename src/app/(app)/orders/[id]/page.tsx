@@ -2,11 +2,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { need } from "@/lib/session";
-import { setOrderStatusAction, updateOrderAction } from "@/app/actions";
+import { setOrderStatusAction, updateOrderAction, deleteReservationAction, upsertOrderItemWithReservationAction } from "@/app/actions";
 import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
 import { Badge, Empty, Notice, PageHead } from "@/components/ui";
 import { STATUS_LABEL, STATUS_TONE, fmtDate, fmtDateTime, movesWord, pos, toDateInput } from "@/lib/format";
+import { getAvailableStockMap } from "@/lib/reservations";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,22 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
     },
   });
   if (!order) notFound();
+
+  const [items, reservations, products] = await Promise.all([
+    prisma.orderItem.findMany({
+      where: { orderId: id, companyId: u.companyId },
+      include: { product: { select: { name: true, unit: true, baseUnit: true } } },
+      orderBy: { createdAt: "asc" },
+    }),
+    prisma.reservation.findMany({ where: { orderId: id, companyId: u.companyId }, orderBy: { createdAt: "asc" } }),
+    prisma.product.findMany({
+      where: { companyId: u.companyId, isArchived: false },
+      include: { stock: true },
+      orderBy: { name: "asc" },
+    }),
+  ]);
+  const availableMap = await getAvailableStockMap(u.companyId, products.map((p) => p.id));
+  const reservedByProduct = new Map(reservations.map((r) => [r.productId, r]));
 
   const byProduct = new Map<string, { id: string; name: string; code: string | null; unit: string; qty: number; count: number }>();
   for (const m of order.movements) {
@@ -130,6 +147,79 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                 </table>
               </div>
             )}
+          </section>
+
+          <section className="card">
+            <div className="card-head">
+              <div>
+                <h2>Позиции и резерв</h2>
+                <p>Свободно = остаток минус резервы активных заказов / Bo'sh = qoldiq − rezerv.</p>
+              </div>
+            </div>
+            {items.length === 0 ? (
+              <div className="card-body"><span className="small muted">Позиций пока нет. Добавьте товар и резерв ниже.</span></div>
+            ) : (
+              <div className="table-wrap">
+                <table className="compact">
+                  <thead><tr><th>Товар</th><th className="right">План</th><th className="right">Резерв</th><th className="right">Свободно</th><th></th></tr></thead>
+                  <tbody>
+                    {items.map((item) => {
+                      const reserved = reservedByProduct.get(item.productId)?.quantity ?? 0;
+                      const free = availableMap.get(item.productId)?.available ?? 0;
+                      const unit = item.product.baseUnit || item.product.unit;
+                      return (
+                        <tr key={item.id}>
+                          <td className="strong">{item.product.name}</td>
+                          <td className="right num">{item.quantity} {unit}</td>
+                          <td className="right num">{reserved} {unit}</td>
+                          <td className="right num">{free} {unit}</td>
+                          <td className="right">
+                            {canEdit && reserved > 0 ? (
+                              <form action={deleteReservationAction}>
+                                <input type="hidden" name="id" value={reservedByProduct.get(item.productId)!.id} />
+                                <input type="hidden" name="back" value={`/orders/${order.id}`} />
+                                <button className="btn btn-sm">Снять резерв</button>
+                              </form>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {canEdit ? (
+              <div className="card-body">
+                <form action={upsertOrderItemWithReservationAction} className="form">
+                  <input type="hidden" name="orderId" value={order.id} />
+                  <input type="hidden" name="back" value={`/orders/${order.id}`} />
+                  <div className="form-row three">
+                    <div className="field">
+                      <label>Товар / Mahsulot *</label>
+                      <select className="select" name="productId" required defaultValue="">
+                        <option value="" disabled>Выберите товар</option>
+                        {products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} — свободно {availableMap.get(p.id)?.available ?? (p.stock?.quantity ?? 0)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Количество в позиции *</label>
+                      <input className="input" name="quantity" type="number" min="1" step="1" required />
+                    </div>
+                    <div className="field">
+                      <label>Резерв / Rezerv</label>
+                      <input className="input" name="reserveQuantity" type="number" min="1" step="1" placeholder="по умолчанию = количеству" />
+                    </div>
+                  </div>
+                  <Notice icon="alert">Нельзя зарезервировать больше свободного остатка. Отмена заказа снимает резерв.</Notice>
+                  <div><button className="btn btn-primary">Сохранить позицию и резерв</button></div>
+                </form>
+              </div>
+            ) : null}
           </section>
 
           <section className="card">

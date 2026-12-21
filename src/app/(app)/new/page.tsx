@@ -8,6 +8,7 @@ import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
 import { Notice, PageHead } from "@/components/ui";
 import { REASONS, str } from "@/lib/format";
+import { getAvailableStockMap } from "@/lib/reservations";
 
 export const dynamic = "force-dynamic";
 
@@ -23,11 +24,16 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const type = str(sp.type) === "in" ? "in" : "out";
 
   const [products, orders] = await Promise.all([
-    prisma.product.findMany({ where: { companyId: u.companyId, isArchived: false }, include: { stock: true }, orderBy: { name: "asc" } }),
+    prisma.product.findMany({
+      where: { companyId: u.companyId, isArchived: false },
+      include: { stock: true, unitConversions: { orderBy: { unit: "asc" } } },
+      orderBy: { name: "asc" },
+    }),
     type === "out"
       ? prisma.order.findMany({ where: { companyId: u.companyId, status: { in: ["in_work", "ready"] } }, orderBy: { createdAt: "desc" } })
       : Promise.resolve([]),
   ]);
+  const availableMap = await getAvailableStockMap(u.companyId, products.map((p) => p.id));
 
   const canReceive = u.role === "owner" || u.role === "warehouse";
   const blocked = type === "in" && !canReceive;
@@ -63,9 +69,15 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                   <label>Товар *</label>
                   <select className="select" name="productId" required defaultValue="">
                     <option value="" disabled>Выберите товар</option>
-                    {products.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name} — на складе {p.stock?.quantity ?? 0} {p.unit}</option>
-                    ))}
+                    {products.map((p) => {
+                      const base = p.baseUnit || p.unit || "шт.";
+                      const free = availableMap.get(p.id)?.available ?? (p.stock?.quantity ?? 0);
+                      return (
+                        <option key={p.id} value={p.id}>
+                          {p.name} — свободно {free} {base}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
 
@@ -93,9 +105,18 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                     <input className="input" name="quantity" type="number" min="1" step="1" placeholder="Например, 40" required />
                   </div>
                   <div className="field">
-                    <label>{type === "in" ? "Поставщик" : "Примечание"}</label>
-                    <input className="input" name="note" placeholder={type === "in" ? "Например, Профиль-Опт" : "Необязательно"} />
+                    <label>Единица / Birlik</label>
+                    <select className="select" name="unit" defaultValue={products[0]?.baseUnit || products[0]?.unit || "шт."}>
+                      {Array.from(new Set(products.flatMap((p) => [p.baseUnit || p.unit || "шт.", ...p.unitConversions.map((c) => c.unit)]))).map((unit) => (
+                        <option key={unit} value={unit}>{unit}</option>
+                      ))}
+                    </select>
+                    <div className="small muted">Хранится в базовой единице товара / Tovarning asosiy birligida saqlanadi. Неизвестная единица или дробь будет отклонена.</div>
                   </div>
+                </div>
+                <div className="field">
+                  <label>{type === "in" ? "Поставщик / Yetkazuvchi" : "Примечание / Izoh"}</label>
+                  <input className="input" name="note" placeholder={type === "in" ? "профиль-плюс" : "необязательно / ixtiyoriy"} />
                 </div>
 
                 <Notice icon="alert">

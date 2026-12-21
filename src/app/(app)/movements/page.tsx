@@ -161,8 +161,12 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
                         {m.order ? <Link href={`/orders/${m.orderId}`} className="strong" style={{ color: "var(--green)" }}>№ {m.order.number}</Link> : (m.note || "Без заказа / Buyurtmasiz")}
                         {m.reversedBy ? <div className="small muted">Отменено / Bekor qilingan</div> : null}
                         {m.kind === "reversal" ? <div className="small muted">Отмена / Bekor qilish</div> : null}
+                        {m.kind === "return" ? <div className="small muted">Возврат / Qaytarish{m.reason ? `: ${m.reason}` : ""}</div> : null}
                       </td>
-                      <td className="right">
+                      <td className="right" style={{ display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }}>
+                        {m.type === "OUT" && !m.reversedBy && (m.kind === "normal" || m.kind === "inventory") && canCancelRole ? (
+                          <Link href={`/returns/new?movementId=${m.id}&back=${encodeURIComponent(back)}`} className="btn btn-sm">Вернуть</Link>
+                        ) : null}
                         {canCancelRole && !m.reversedBy && m.kind !== "reversal" && (u.role === "owner" || (m.userId === u.id && new Date(m.createdAt) >= todayStart)) ? (
                           <CancelMovementButton movementId={m.id} back={back} />
                         ) : null}
