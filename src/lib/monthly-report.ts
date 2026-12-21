@@ -1,4 +1,4 @@
-import { prisma } from "./db";
+﻿import { prisma } from "./db";
 import { appTimezone } from "./time";
 import { fmtMoney, isLow, toCsv } from "./format";
 import {
@@ -10,11 +10,12 @@ import {
 } from "./report-schedule";
 import { createLoginToken, loginUrl } from "./login-tokens";
 import { getAvailableStockMap } from "./reservations";
+import { movementReportTotals } from "./reports";
 import { appUrl, sendTelegram, sendTelegramDocument, type TelegramButton } from "./telegram";
 
 export type MonthlyReport = Awaited<ReturnType<typeof buildMonthlyReport>>;
 
-// Отметка об отправке. Уникальный индекс не даёт отправить один период дважды.
+// Защита от дубля. Последний шанс не дать отправить один период дважды.
 export async function claimReportLog(companyId: string, period: string) {
   try {
     return await prisma.reportLog.create({ data: { companyId, period, sentCount: 0 } });
@@ -38,7 +39,13 @@ export async function buildMonthlyReport(companyId: string, period: string, now 
     }),
     prisma.movement.findMany({
       where: { companyId, createdAt: { gte: range.start, lt: range.end } },
-      include: { product: { select: { name: true, unit: true, purchasePrice: true } } },
+      select: {
+        type: true,
+        kind: true,
+        quantity: true,
+        returnOfId: true,
+        product: { select: { name: true, unit: true, purchasePrice: true } },
+      },
     }),
   ]);
 
@@ -46,18 +53,16 @@ export async function buildMonthlyReport(companyId: string, period: string, now 
   const availableOf = (p: (typeof products)[number]) =>
     availableMap.get(p.id)?.available ?? (p.stock?.quantity ?? 0);
 
-  const incoming = movements.filter((m) => m.type === "IN");
-  const outgoing = movements.filter((m) => m.type === "OUT");
+  const reportMoves = movements.map((m) => ({
+    type: m.type as "IN" | "OUT",
+    kind: m.kind as "normal" | "inventory" | "reversal" | "return",
+    quantity: m.quantity,
+    returnOfId: m.returnOfId,
+    price: m.product.purchasePrice ?? 0,
+  }));
+  const totals = movementReportTotals(reportMoves, (m) => m.quantity * m.price);
   const stockValue = products.reduce(
     (sum, p) => sum + (p.stock?.quantity ?? 0) * (p.purchasePrice ?? 0),
-    0,
-  );
-  const inValue = incoming.reduce(
-    (sum, m) => sum + m.quantity * (m.product.purchasePrice ?? 0),
-    0,
-  );
-  const outValue = outgoing.reduce(
-    (sum, m) => sum + m.quantity * (m.product.purchasePrice ?? 0),
     0,
   );
   const low = products.filter((p) => isLow(availableOf(p), p.minStock));
@@ -72,10 +77,15 @@ export async function buildMonthlyReport(companyId: string, period: string, now 
     availableOf,
     positions: products.length,
     stockValue,
-    incoming,
-    outgoing,
-    inValue,
-    outValue,
+    // Совместимость с существующими тестами/полями.
+    incoming: movements.filter((m) => m.type === "IN" && m.kind === "normal"),
+    outgoing: movements.filter((m) => m.type === "OUT" && m.kind === "normal"),
+    inValue: totals.incomeValue,
+    outValue: totals.expenseValue,
+    outQty: totals.expenseQty,
+    inQty: totals.incomeQty,
+    outCount: totals.expenseCount,
+    inCount: totals.incomeCount,
     low,
   };
 }
@@ -94,7 +104,7 @@ export function buildReportCsv(report: MonthlyReport) {
         p.minStock,
         p.purchasePrice ?? "",
         qty * (p.purchasePrice ?? 0),
-        isLow(available, p.minStock) ? "Ниже минимума" : "В наличии",
+        isLow(available, p.minStock) ? "Ниже минимума" : "В норме",
       ];
     }),
   ];
@@ -104,29 +114,29 @@ export function buildReportCsv(report: MonthlyReport) {
 export function buildReportMessage(report: MonthlyReport) {
   const { company, period } = report;
   const lines = [
-    `📊 Месячный отчёт · ${company.name}`,
-    `Движения за ${periodTitle(period)}, остатки на ${report.stockDate}`,
+    `📦 Месячный отчёт — ${company.name}`,
+    `Период: ${periodTitle(period)}, остаток на ${report.stockDate}`,
     "",
     `Позиций на складе: ${report.positions}`,
     `Стоимость остатка: ${fmtMoney(report.stockValue)}`,
-    `Приходы за месяц: ${report.incoming.length} · ${fmtMoney(report.inValue)}`,
-    `Расходы за месяц: ${report.outgoing.length} · ${fmtMoney(report.outValue)}`,
+    `Приходы за месяц: ${report.inCount} · ${fmtMoney(report.inValue)}`,
+    `Расходы за месяц: ${report.outQty} шт. · ${fmtMoney(report.outValue)}`,
     "",
   ];
 
   if (report.low.length === 0) {
-    lines.push("Все запасы в норме.");
+    lines.push("Все товары в норме.");
   } else {
     lines.push(`Ниже минимума: ${report.low.length}`);
     for (const p of report.low.slice(0, 10)) {
-      const line = `• ${p.code ? `${p.code} · ` : ""}${p.name}: ${report.availableOf(p)} ${p.unit} доступно, ${p.stock?.quantity ?? 0} ${p.unit} на складе (мин. ${p.minStock})`;
+      const line = `• ${p.code ? `${p.code} — ` : ""}${p.name}: ${report.availableOf(p)} ${p.unit} доступно, ${p.stock?.quantity ?? 0} ${p.unit} на складе (мин. ${p.minStock})`;
       if (lines.join("\n").length + line.length > 3800) break;
       lines.push(line);
     }
-    if (report.low.length > 10) lines.push(`…и ещё ${report.low.length - 10}`);
+    if (report.low.length > 10) lines.push(`… ещё ${report.low.length - 10}`);
   }
 
-  lines.push("", "Суммы указаны по текущим закупочным ценам.");
+  lines.push("", "Файлы приложены по кнопке ниже.");
   return lines.join("\n").slice(0, 4096);
 }
 
@@ -139,7 +149,7 @@ async function reportButtons(userId: string): Promise<TelegramButton[][]> {
     ]);
     return [
       [{ text: "Открыть кабинет", url: loginUrl(cabinet.token) }],
-      [{ text: "Список закупок", url: loginUrl(purchases.token) }],
+      [{ text: "Список закупки", url: loginUrl(purchases.token) }],
     ];
   } catch (error) {
     console.error("Не удалось создать ссылки для отчёта:", error);
@@ -179,19 +189,19 @@ export async function sendMonthlyReport(
           recipient.telegramId,
           filename,
           csv,
-          `Все товары · ${periodTitle(period)}`,
+          `Файл товаров — ${periodTitle(period)}`,
         );
         if (okText || okFile) sent += 1;
         else console.error(`Месячный отчёт: не доставлен получателю ${recipient.telegramId}`);
       } catch (error) {
-        // Ошибка одному получателю не останавливает остальных.
+        // Ошибка одного получателя не останавливает отправку остальным.
         console.error(`Месячный отчёт: ошибка для ${recipient.telegramId}`, error);
       }
     }
   } finally {
     if (log) {
       if (recipients.length > 0 && sent === 0) {
-        // Полная неудача доставки: снимаем отметку, чтобы cron повторил попытку.
+        // Важная причина неуспеха: отпираем отметку, чтобы cron повторил попытку.
         await prisma.reportLog.delete({ where: { id: log.id } }).catch(() => undefined);
       } else {
         await prisma.reportLog
@@ -204,7 +214,7 @@ export async function sendMonthlyReport(
   return { ok: true as const, period, sent, recipients: recipients.length };
 }
 
-// Cron: отправляет отчёт компаниям, у которых подошёл день и час.
+// Cron: отправляет отчёт компаниям, у которых настало своё окно.
 export async function runMonthlyReports(now = new Date()) {
   const timezone = appTimezone();
   const companies = await prisma.company.findMany({ where: { reportEnabled: true } });

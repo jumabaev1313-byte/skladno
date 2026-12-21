@@ -185,4 +185,20 @@ describe("резерв и расход", () => {
     expect((await getAvailableStock(cid, pid)).reserved).toBe(8);
     expect((await getAvailableStock(cid, pid)).available).toBeGreaterThanOrEqual(0);
   });
+
+  it("старый резерв с orderItemId=NULL и OUT по заказу работают как раньше", async () => {
+    // Имитируем старую запись без orderItemId.
+    await prisma.reservation.create({
+      data: { companyId: cid, orderId, productId: pid, quantity: 4, orderItemId: null },
+    });
+    expect((await getAvailableStock(cid, pid)).reserved).toBe(4);
+    expect((await getAvailableStock(cid, pid)).available).toBe(6);
+
+    await addMovement({ companyId: cid, userId: uid, productId: pid, type: "OUT", quantity: 2, orderId });
+    const r = await prisma.reservation.findFirstOrThrow({ where: { companyId: cid, orderId, productId: pid } });
+    expect(r.orderItemId).toBeNull();
+    expect(r.quantity).toBe(2);
+    expect((await prisma.stock.findUniqueOrThrow({ where: { productId: pid } })).quantity).toBe(8);
+  });
+
 });

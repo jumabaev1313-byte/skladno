@@ -99,3 +99,63 @@ describe("защита от повторного отчёта", () => {
     expect(await prisma.reportLog.count({ where: { companyId: company.id } })).toBe(2);
   });
 });
+
+
+describe("Расчёт расхода/прихода с возвратами и отменами", () => {
+  it("частичный возврат уменьшает расход", async () => {
+    const { movementReportTotals } = await import("../src/lib/reports");
+    const totals = movementReportTotals([
+      { type: "OUT", kind: "normal", quantity: 10 },
+      { type: "IN", kind: "return", quantity: 3 },
+    ]);
+    expect(totals.expenseQty).toBe(7);
+    expect(totals.incomeQty).toBe(0);
+  });
+
+  it("отмена расхода не оставляет расход", async () => {
+    const { movementReportTotals } = await import("../src/lib/reports");
+    const totals = movementReportTotals([
+      { type: "OUT", kind: "normal", quantity: 10 },
+      { type: "IN", kind: "reversal", quantity: 10 },
+    ]);
+    expect(totals.expenseQty).toBe(0);
+    expect(totals.expenseCount).toBe(0);
+  });
+
+  it("отмена прихода не считается расходом и не оставляет приход", async () => {
+    const { movementReportTotals } = await import("../src/lib/reports");
+    const totals = movementReportTotals([
+      { type: "IN", kind: "normal", quantity: 8 },
+      { type: "OUT", kind: "reversal", quantity: 8 },
+    ]);
+    expect(totals.incomeQty).toBe(0);
+    expect(totals.expenseQty).toBe(0);
+  });
+
+  it("корректировка инвентаризации не включается в расход/приход отчёта", async () => {
+    const { movementReportTotals } = await import("../src/lib/reports");
+    const totals = movementReportTotals([
+      { type: "IN", kind: "inventory", quantity: 5 },
+      { type: "OUT", kind: "inventory", quantity: 2 },
+      { type: "IN", kind: "normal", quantity: 10 },
+      { type: "OUT", kind: "normal", quantity: 4 },
+    ]);
+    expect(totals.incomeQty).toBe(10);
+    expect(totals.expenseQty).toBe(4);
+  });
+
+  it("возврат вместе с отменой возврата возвращает расход", async () => {
+    const { movementReportTotals, getTopProducts, getDemandForecast, buildEveningDigest, getProductReport } = await import("../src/lib/reports");
+    const moves = [
+      { productId: "p1", productName: "Профиль", type: "OUT" as const, kind: "normal" as const, quantity: 10, returnOfId: null },
+      { productId: "p1", productName: "Профиль", type: "IN" as const, kind: "return" as const, quantity: 4, returnOfId: "out1" },
+      { productId: "p1", productName: "Профиль", type: "OUT" as const, kind: "reversal" as const, quantity: 4, returnOfId: "out1" }, // отмена возврата
+    ];
+    const totals = movementReportTotals(moves);
+    expect(totals.expenseQty).toBe(10);
+    expect(getProductReport(moves).expenseQty).toBe(10);
+    expect(getTopProducts(moves)[0]?.expenseQty).toBe(10);
+    expect(getDemandForecast(moves, 10)[0]?.avgPerDay).toBe(1);
+    expect(buildEveningDigest(moves).netExpenseQty).toBe(10);
+  });
+});

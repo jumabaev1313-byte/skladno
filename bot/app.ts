@@ -15,6 +15,7 @@ import {
 } from "../src/lib/telegram-links";
 import { createLoginToken, loginUrl } from "../src/lib/login-tokens";
 import { sendMonthlyReport } from "../src/lib/monthly-report";
+import { movementReportTotals } from "../src/lib/reports";
 import { periodTitle } from "../src/lib/report-schedule";
 import { ROLE_LABEL } from "../src/lib/format";
 
@@ -1029,13 +1030,14 @@ export async function deliverMorningReports() {
       }),
       prisma.movement.findMany({
         where: { companyId: company.id, createdAt: { gte: start } },
-        select: { type: true },
+        select: { type: true, kind: true, quantity: true, returnOfId: true },
       }),
     ]);
 
     const low = products.filter((p) => p.minStock > 0 && (p.stock?.quantity ?? 0) <= p.minStock);
-    const incoming = todayMoves.filter((m) => m.type === "IN").length;
-    const outgoing = todayMoves.filter((m) => m.type === "OUT").length;
+    const totals = movementReportTotals(todayMoves as any);
+    const incoming = totals.incomeCount;
+    const outgoing = totals.expenseQty;
     const lang: Lang = company.language === "uz" ? "uz" : "ru";
     const s = S[lang];
 
