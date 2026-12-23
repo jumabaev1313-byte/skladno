@@ -15,27 +15,52 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
     <div className="auth-wrap">
       <div className="auth-card">
         <div className="auth-brand">
-          <span className="brand-mark"><Icon name="box" size={24} /></span>
+          <span className="brand-mark" aria-hidden="true"><Icon name="box" size={26} /></span>
           <div>
+            <p className="small muted" style={{ marginBottom: 4 }}>Учёт склада / Ombor hisobi</p>
             <h1>складно</h1>
             <p>Порядок в каждом движении</p>
           </div>
         </div>
 
-        <div className="card">
-          <h1 style={{ fontSize: 20, letterSpacing: "-.02em", marginBottom: 4 }}>Вход в панель</h1>
-          <p className="small muted" style={{ marginBottom: 18 }}>Телефон и пароль, которые вы указали при регистрации.</p>
+        <div className="card card-pad">
+          <h2 style={{ fontSize: 24, letterSpacing: "-.01em", marginBottom: 6 }}>Вход в систему</h2>
+          <p className="muted" style={{ marginBottom: 18, fontSize: 15 }}>
+            Введите телефон и пароль. Телефон можно в любом удобном формате.
+          </p>
           <Flash sp={searchParams} />
           <form action={loginAction} className="form">
             <div className="field">
-              <label>Телефон</label>
-              <input className="input" name="phone" placeholder="+998 90 000 00 00" autoComplete="username" required />
+              <label htmlFor="phone">Телефон</label>
+              <input
+                id="phone"
+                className="input"
+                name="phone"
+                type="tel"
+                inputMode="tel"
+                placeholder="+998 90 123 45 67"
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+                required
+              />
+              <div className="field-hint">Например: +998 90 123 45 67</div>
             </div>
             <div className="field">
-              <label>Пароль</label>
-              <input className="input" name="password" type="password" placeholder="••••••••" autoComplete="current-password" required />
+              <label htmlFor="password">Пароль</label>
+              <input
+                id="password"
+                className="input"
+                name="password"
+                type="password"
+                placeholder="Введите пароль"
+                autoComplete="current-password"
+                required
+              />
             </div>
-            <button className="btn btn-primary btn-lg" style={{ width: "100%" }}>Войти</button>
+            <button className="btn btn-primary btn-lg" type="submit" style={{ width: "100%", marginTop: 4 }}>
+              Войти
+            </button>
           </form>
         </div>
 

@@ -4,7 +4,7 @@ import { need } from "@/lib/session";
 import { addProductAction } from "@/app/actions";
 import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
-import { Badge, Empty, Notice, PageHead } from "@/components/ui";
+import { Empty, Notice, PageHead, StatusBadge } from "@/components/ui";
 import { fmtMoney, isLow, productsWord, str } from "@/lib/format";
 import { getAvailableStockMap } from "@/lib/reservations";
 
@@ -59,15 +59,18 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
 
   return (
     <>
-      <PageHead title={showArchived ? "Архив товаров" : "Товары и остатки"} subtitle="Все материалы, актуальные остатки и пороги закупки — в одном месте.">
-        <Link href="/products/import" className="btn"><Icon name="download" size={16} /> Импорт из Excel</Link>
-        <a href="#add" className="btn btn-primary"><Icon name="plus" size={16} /> Добавить товар</a>
-        <a href={exportHref} className="btn"><Icon name="download" size={16} /> Экспорт</a>
+      <PageHead
+        title={showArchived ? "Архив товаров" : "Товары и остатки"}
+        subtitle="Понятный список: что есть на складе, что заканчивается и что нужно купить."
+      >
+        <a href={exportHref} className="btn"><Icon name="download" size={18} /> Экспорт</a>
+        <Link href="/products/import" className="btn"><Icon name="download" size={18} /> Импорт из Excel</Link>
+        <a href="#add" className="btn btn-soft"><Icon name="plus" size={18} /> Добавить товар</a>
       </PageHead>
 
       <Flash sp={searchParams} />
 
-      <div className="chips" style={{ marginBottom: 14 }}>
+      <div className="chips" style={{ marginBottom: 14 }} aria-label="Фильтры по товарам">
         <Link href={qs({ cat: undefined, filter: undefined })} className={`chip${!cat && !onlyLow && !showArchived ? " active" : ""}`}>
           Все товары <span className="count">{active.length}</span>
         </Link>
@@ -77,45 +80,48 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
           </Link>
         ))}
         <Link href={qs({ filter: onlyLow ? undefined : "low", cat: undefined })} className={`chip${onlyLow ? " active" : ""}`}>
-          <Icon name="alert" size={14} /> Ниже минимума <span className="count">{lowAll.length}</span>
+          <Icon name="alert" size={16} /> Заканчиваются <span className="count">{lowAll.length}</span>
         </Link>
         {archived.length > 0 ? (
           <Link href={qs({ filter: showArchived ? undefined : "archived", cat: undefined })} className={`chip${showArchived ? " active" : ""}`}>
-            <Icon name="archive" size={14} /> Архив <span className="count">{archived.length}</span>
+            <Icon name="archive" size={16} /> Архив <span className="count">{archived.length}</span>
           </Link>
         ) : null}
       </div>
 
       {showArchived ? (
-        <Notice icon="archive">Архивные товары скрыты из остатков, бота и выбора при операциях, но история движений и отчёты сохраняются.</Notice>
+        <Notice icon="archive">Архивные товары скрыты из остатков, но их можно вернуть, открыть карточку и посмотреть историю.</Notice>
       ) : null}
 
       <section className="card" style={showArchived ? { marginTop: 16 } : undefined}>
         <div className="card-head" style={{ paddingBottom: 14 }}>
-          <form method="get" action="/products" className="filters" style={{ flex: 1 }}>
+          <form method="get" action="/products" className="filters" style={{ flex: 1 }} role="search">
             {cat && <input type="hidden" name="cat" value={cat} />}
             {onlyLow && <input type="hidden" name="filter" value="low" />}
             {showArchived && <input type="hidden" name="filter" value="archived" />}
             <div className="search-box grow">
-              <Icon name="search" size={16} className="ico" />
-              <input className="input" name="q" defaultValue={q} placeholder="Поиск по названию или коду товара" />
+              <Icon name="search" size={18} className="ico" />
+              <label className="visually-hidden" htmlFor="product-search">Поиск товара</label>
+              <input id="product-search" className="input" name="q" defaultValue={q} placeholder="Поиск по названию или коду / nomi yoki kod" />
             </div>
-            <button className="btn">Найти</button>
+            <button className="btn" type="submit">Найти</button>
             {q && <Link href={qs({ q: undefined })} className="btn btn-ghost">Сбросить</Link>}
           </form>
         </div>
 
         {list.length === 0 ? (
           <Empty
-            title={showArchived ? "Архив пуст" : all.length ? "Ничего не найдено" : "Товаров пока нет"}
-            text={showArchived ? "Сюда попадают товары, снятые с работы." : all.length ? "Измените запрос или выберите другую категорию." : "Добавьте первый товар — остаток можно ввести сразу."}
+            title={showArchived ? "В архиве пусто" : all.length ? "Ничего не найдено" : "Товаров пока нет"}
+            text={showArchived ? "Здесь появятся товары, которые вы убрали в архив." : all.length ? "Попробуйте другой запрос или уберите фильтр." : "Добавьте первый товар — после этого можно вести приход, расход и остатки."}
             icon={showArchived ? "archive" : "box"}
             action={
               showArchived ? (
                 <Link href="/products" className="btn">Вернуться к товарам</Link>
-              ) : all.length ? null : (
+              ) : all.length ? (
+                <Link href={qs({ q: undefined, cat: undefined, filter: undefined })} className="btn">Показать все товары</Link>
+              ) : (
                 <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
-                  <a href="#add" className="btn btn-primary">Добавить товар</a>
+                  <a href="#add" className="btn btn-primary">Добавить первый товар</a>
                   <Link href="/products/import" className="btn">Импортировать из Excel</Link>
                 </div>
               )
@@ -123,17 +129,17 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
           />
         ) : (
           <>
-            <div className="table-wrap">
-              <table>
+            <div className="table-wrap cards-mobile">
+              <table className="table-cards">
                 <thead>
                   <tr>
-                    <th>Наименование</th>
+                    <th>Название</th>
                     <th>Код</th>
                     <th>Категория</th>
                     <th>Ед. изм.</th>
                     <th className="right">Остаток</th>
                     <th className="right">Доступно</th>
-                    <th className="right">Минимум</th>
+                    <th className="right">Мин. остаток</th>
                     <th className="right">Сумма</th>
                     <th>Статус</th>
                   </tr>
@@ -146,19 +152,27 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                     const low = isLow(qty, p.minStock) && !p.isArchived;
                     return (
                       <tr key={p.id} className="clickable">
-                        <td><Link href={`/products/${p.id}`} className="strong">{p.name}</Link></td>
-                        <td className="muted num">{p.code || "—"}</td>
-                        <td>{p.category ? <span className="badge neutral">{p.category}</span> : <span className="muted">Другое</span>}</td>
-                        <td className="muted">{p.unit}</td>
-                        <td className={`right num strong`} style={low ? { color: "var(--amber)" } : undefined}>{qty}</td>
-                        <td className="right num" title={stock?.reserved ? `В резерве: ${stock.reserved}` : undefined}>
-                          {p.isArchived ? "—" : available}
-                          {stock?.reserved ? <span className="small muted"> / {stock.reserved} р.</span> : null}
+                        <td data-label="Название">
+                          <Link href={`/products/${p.id}`} className="strong" style={{ textDecoration: "underline", textUnderlineOffset: 3 }}>
+                            {p.name}
+                          </Link>
                         </td>
-                        <td className="right num muted">{p.minStock}</td>
-                        <td className="right num">{p.purchasePrice ? fmtMoney(qty * p.purchasePrice) : <span className="muted">—</span>}</td>
-                        <td>
-                          {p.isArchived ? <Badge tone="neutral"><span className="dot" />Архив</Badge> : low ? <Badge tone="warn"><span className="dot" />Ниже минимума</Badge> : <Badge tone="success"><span className="dot" />В наличии</Badge>}
+                        <td data-label="Код" className="muted num">{p.code || "—"}</td>
+                        <td data-label="Категория">{p.category ? <span className="badge neutral">{p.category}</span> : <span className="muted">Другое</span>}</td>
+                        <td data-label="Ед. изм." className="muted">{p.unit}</td>
+                        <td data-label="Остаток" className={`right num strong`} style={low ? { color: "var(--amber)" } : undefined}>{qty}</td>
+                        <td data-label="Доступно" className="right num" title={stock?.reserved ? `В резерве: ${stock.reserved}` : undefined}>
+                          {p.isArchived ? "—" : available}
+                          {stock?.reserved ? <span className="small muted"> (резерв {stock.reserved})</span> : null}
+                        </td>
+                        <td data-label="Мин. остаток" className="right num muted">{p.minStock}</td>
+                        <td data-label="Сумма" className="right num">{p.purchasePrice ? fmtMoney(qty * p.purchasePrice) : <span className="muted">—</span>}</td>
+                        <td data-label="Статус">
+                          {p.isArchived
+                            ? <StatusBadge tone="neutral" label="В архиве" icon="archive" />
+                            : low
+                              ? <StatusBadge tone="warn" label="Мало на складе" />
+                              : <StatusBadge tone="success" label="В норме" />}
                         </td>
                       </tr>
                     );
@@ -167,82 +181,86 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               </table>
             </div>
             <div className="card-body" style={{ paddingTop: 12, paddingBottom: 14 }}>
-              <span className="small muted">Показано {list.length} из {productsWord(total)}. Доступно = остаток минус резервы активных заказов.</span>
+              <span className="small muted">Показано {list.length} из {productsWord(total)}. «Доступно» = остаток минус резерв под активные заказы.</span>
             </div>
           </>
         )}
       </section>
 
       <details className="panel" id="add" style={{ marginTop: 16 }}>
-        <summary><Icon name="plus" size={16} /> <span className="chev">▶</span> Добавить товар</summary>
+        <summary><Icon name="plus" size={18} /> <span className="chev">▶</span> Добавить товар</summary>
         <div className="panel-body">
+          <p className="muted" style={{ margin: "0 0 14px", fontSize: 14 }}>
+            Заполните название. Остальные поля можно добавить позже.
+          </p>
           <form action={addProductAction} className="form">
             <div className="form-row three">
               <div className="field">
-                <label>Название *</label>
-                <input className="input" name="name" placeholder="Например, Профиль белый 60 мм" required />
+                <label htmlFor="name">Название *</label>
+                <input id="name" className="input" name="name" placeholder="Например, Профиль белый 60 мм" required />
               </div>
               <div className="field">
-                <label>Код</label>
-                <input className="input" name="code" placeholder="PR-060" />
+                <label htmlFor="code">Код (необязательно)</label>
+                <input id="code" className="input" name="code" placeholder="PR-060" />
               </div>
               <div className="field">
-                <label>Штрихкод</label>
-                <input className="input" name="barcode" placeholder="4601234567890" maxLength={64} />
+                <label htmlFor="barcode">Штрихкод (необязательно)</label>
+                <input id="barcode" className="input" name="barcode" placeholder="4601234567890" maxLength={64} />
               </div>
             </div>
             <div className="form-row three">
               <div className="field">
-                <label>Категория</label>
-                <input className="input" name="category" list="cats" placeholder="Профиль" />
+                <label htmlFor="category">Категория</label>
+                <input id="category" className="input" name="category" list="cats" placeholder="Профиль" />
                 <datalist id="cats">
                   {[...categories.keys()].map((c) => <option key={c} value={c} />)}
-                  {["Профиль", "Армирование", "Стеклопакеты", "Фурнитура", "Уплотнители", "Крепёж", "Расходники"].map((c) => <option key={c} value={c} />)}
+                  {["Профиль", "Фурнитура", "Уплотнитель", "Крепёж", "Расходники", "Лист", "Упаковка"].map((c) => <option key={c} value={c} />)}
                 </datalist>
               </div>
               <div className="field">
-                <label>Единица измерения</label>
-                <input className="input" name="unit" placeholder="шт., м, кг, компл." />
+                <label htmlFor="unit">Единица измерения</label>
+                <input id="unit" className="input" name="unit" placeholder="шт., м, кг, компл." />
               </div>
               <div className="field">
-                <label>Минимальный остаток</label>
-                <input className="input" name="minStock" type="number" min="0" step="1" placeholder="0" />
+                <label htmlFor="minStock">Минимальный остаток</label>
+                <input id="minStock" className="input" name="minStock" type="number" min="0" step="1" placeholder="0" inputMode="numeric" />
               </div>
             </div>
             <div className="form-row">
               <div className="field">
-                <label>Базовая единица / Asosiy birlik</label>
-                <input className="input" name="baseUnit" placeholder="шт., м, кг" defaultValue="шт." />
+                <label htmlFor="baseUnit">Базовая единица / Asosiy birlik</label>
+                <input id="baseUnit" className="input" name="baseUnit" placeholder="шт., м, кг" defaultValue="шт." />
               </div>
               <div className="field">
-                <label>Коэффициенты / Koeffitsiyentlar</label>
-                <input className="input" name="unitConversions" placeholder="упаковка=10, метр=2, хлыст=6" />
-                <div className="small muted">Одна строка на единицу: сколько базовых единиц в одной единице ввода. Дроби отклоняются.</div>
+                <label htmlFor="unitConversions">Коэффициенты / Koeffitsiyentlar</label>
+                <input id="unitConversions" className="input" name="unitConversions" placeholder="упаковка=10, коробка=50" />
+                <div className="field-hint">Сколько базовых единиц в одной упаковке/коробке. Можно оставить пустым.</div>
               </div>
             </div>
-            <div className="field" style={{ maxWidth: 240 }}>
-              <label>Начальный остаток</label>
-              <input className="input" name="initial" type="number" min="0" step="1" placeholder="0" />
+            <div className="field" style={{ maxWidth: 280 }}>
+              <label htmlFor="initial">Начальный остаток</label>
+              <input id="initial" className="input" name="initial" type="number" min="0" step="1" placeholder="0" inputMode="numeric" />
             </div>
             <div className="form-row three">
               <div className="field">
-                <label>Целевой запас</label>
-                <input className="input" name="targetStock" type="number" min="0" step="1" placeholder="Например, 100" />
+                <label htmlFor="targetStock">Желаемый запас</label>
+                <input id="targetStock" className="input" name="targetStock" type="number" min="0" step="1" placeholder="Например, 100" inputMode="numeric" />
               </div>
               <div className="field">
-                <label>Цена закупки, сум</label>
-                <input className="input" name="purchasePrice" inputMode="numeric" placeholder="45000" />
+                <label htmlFor="purchasePrice">Цена закупки, сум</label>
+                <input id="purchasePrice" className="input" name="purchasePrice" inputMode="numeric" placeholder="45000" />
               </div>
               <div className="field">
-                <label>Цена продажи, сум</label>
-                <input className="input" name="salePrice" inputMode="numeric" placeholder="60000" />
+                <label htmlFor="salePrice">Цена продажи, сум</label>
+                <input id="salePrice" className="input" name="salePrice" inputMode="numeric" placeholder="60000" />
               </div>
             </div>
-            <div className="notice" style={{ maxWidth: 620 }}>
-              <Icon name="alert" size={16} className="ico" />
-              <div>Если указать начальный остаток, автоматически создастся приход с пометкой «Начальный остаток». Цена нужна для стоимости остатка и плана закупок.</div>
+            <Notice icon="alert">
+              Если укажете начальный остаток, система автоматически создаст приход. Цена нужна для отчётов и списка закупок.
+            </Notice>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <button className="btn btn-soft" type="submit">Сохранить товар</button>
             </div>
-            <div><button className="btn btn-primary">Добавить товар</button></div>
           </form>
         </div>
       </details>

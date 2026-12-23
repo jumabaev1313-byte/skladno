@@ -37,7 +37,7 @@ export function Stat({
     <div className={`card stat-card${tone ? " " + tone : ""}`}>
       <div className="top">
         <span>{label}</span>
-        {icon ? <Icon name={icon} size={17} className="ico" /> : null}
+        {icon ? <Icon name={icon} size={18} className="ico" /> : null}
       </div>
       <div className="value">{value}</div>
       {hint ? <div className="hint">{hint}</div> : null}
@@ -57,11 +57,34 @@ export function Empty({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="empty">
-      <Icon name={icon} size={26} className="ico" />
+    <div className="empty" role="status">
+      <Icon name={icon} size={28} className="ico" />
       <b>{title}</b>
-      {text ? <span>{text}</span> : null}
+      {text ? <p>{text}</p> : null}
       {action ? <div style={{ marginTop: 14 }}>{action}</div> : null}
+    </div>
+  );
+}
+
+export function ErrorState({
+  title = "Не удалось загрузить данные",
+  text,
+  action,
+}: {
+  title?: string;
+  text?: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="state-block error" role="alert">
+      <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+        <Icon name="alert" size={20} />
+        <div>
+          <b style={{ display: "block", marginBottom: 4 }}>{title}</b>
+          {text ? <div style={{ fontSize: 14 }}>{text}</div> : null}
+          {action ? <div style={{ marginTop: 12 }}>{action}</div> : null}
+        </div>
+      </div>
     </div>
   );
 }
@@ -76,6 +99,31 @@ export function Badge({
   return <span className={`badge ${tone}`}>{children}</span>;
 }
 
+export function StatusBadge({
+  tone,
+  label,
+  icon,
+}: {
+  tone: "success" | "warn" | "danger" | "info" | "neutral";
+  label: string;
+  icon?: IconName;
+}) {
+  const fallback: Record<"success" | "warn" | "danger" | "info" | "neutral", IconName> = {
+    success: "check",
+    warn: "alert",
+    danger: "x",
+    info: "clock",
+    neutral: "tag",
+  };
+  const name = icon ?? fallback[tone];
+  return (
+    <span className={`badge ${tone}`}>
+      <Icon name={name} size={13} />
+      <span>{label}</span>
+    </span>
+  );
+}
+
 export function Notice({
   children,
   tone,
@@ -86,8 +134,8 @@ export function Notice({
   icon?: IconName;
 }) {
   return (
-    <div className={`notice${tone ? " " + tone : ""}`}>
-      <Icon name={icon} size={16} className="ico" />
+    <div className={`notice${tone ? " " + tone : ""}`} role={tone === "warn" ? "note" : undefined}>
+      <Icon name={icon} size={18} className="ico" />
       <div>{children}</div>
     </div>
   );
