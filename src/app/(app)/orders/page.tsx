@@ -4,7 +4,7 @@ import { need } from "@/lib/session";
 import { addOrderAction } from "@/app/actions";
 import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
-import { Badge, Empty, PageHead } from "@/components/ui";
+import { Empty, PageHead, StatusBadge } from "@/components/ui";
 import { STATUS_LABEL, STATUS_TONE, fmtDate, ordersWord, str } from "@/lib/format";
 import { nextOrderNumber } from "@/lib/orders";
 
@@ -43,7 +43,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   return (
     <>
       <PageHead title="Заказы" subtitle="Следите за статусами заказов и расходом материалов на каждый из них.">
-        <a href="#new-order" className="btn btn-primary"><Icon name="plus" size={16} /> Новый заказ</a>
+        <a href="#new-order" className="btn btn-soft"><Icon name="plus" size={18} /> Новый заказ</a>
       </PageHead>
 
       <Flash sp={searchParams} />
@@ -76,25 +76,25 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
             title={tab === "active" ? "Активных заказов нет" : "Заказов нет"}
             text={tab === "active" ? "Создайте заказ, чтобы привязывать к нему расход материалов." : "Заказы с этим статусом появятся здесь."}
             icon="orders"
-            action={tab === "active" ? <a href="#new-order" className="btn btn-primary">Новый заказ</a> : undefined}
+            action={tab === "active" ? <a href="#new-order" className="btn btn-soft">Новый заказ</a> : undefined}
           />
         ) : (
           <>
-            <div className="table-wrap">
-              <table>
+            <div className="table-wrap cards-mobile">
+              <table className="table-cards">
                 <thead>
                   <tr><th>№</th><th>Клиент</th><th>Дата приёма</th><th>Срок</th><th>Статус</th><th className="right">Материалы</th><th /></tr>
                 </thead>
                 <tbody>
                   {list.map((o) => (
                     <tr key={o.id} className="clickable">
-                      <td className="num strong">{o.number}</td>
-                      <td>{o.clientName}</td>
-                      <td className="muted num nowrap">{fmtDate(o.createdAt)}</td>
-                      <td className="muted num nowrap">{o.dueDate ? fmtDate(o.dueDate) : "—"}</td>
-                      <td><Badge tone={STATUS_TONE[o.status]}>{STATUS_LABEL[o.status] ?? o.status}</Badge></td>
-                      <td className="right num muted">{o._count.movements}</td>
-                      <td className="right"><Link href={`/orders/${o.id}`} className="btn btn-sm">Открыть</Link></td>
+                      <td data-label="№" className="num strong">{o.number}</td>
+                      <td data-label="Клиент">{o.clientName}</td>
+                      <td data-label="Дата приёма" className="muted num nowrap">{fmtDate(o.createdAt)}</td>
+                      <td data-label="Срок" className="muted num nowrap">{o.dueDate ? fmtDate(o.dueDate) : "—"}</td>
+                      <td data-label="Статус"><StatusBadge tone={STATUS_TONE[o.status]} label={STATUS_LABEL[o.status] ?? o.status} icon={o.status === "done" ? "check" : o.status === "canceled" ? "x" : o.status === "in_work" ? "clock" : "tag"} /></td>
+                      <td data-label="Материалы" className="right num muted">{o._count.movements}</td>
+                      <td data-label="Действие" className="right"><Link href={`/orders/${o.id}`} className="btn btn-sm">Открыть</Link></td>
                     </tr>
                   ))}
                 </tbody>
@@ -129,7 +129,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               <Icon name="alert" size={16} className="ico" />
               <div>Заказ сразу появится в списке выбора при расходе в боте. После отгрузки он исчезнет из выбора, но останется в отчётах.</div>
             </div>
-            <div><button className="btn btn-primary">Создать заказ</button></div>
+            <div><button className="btn btn-soft" type="submit">Создать заказ</button></div>
           </form>
         </div>
       </details>

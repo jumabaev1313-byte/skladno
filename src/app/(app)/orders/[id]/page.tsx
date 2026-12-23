@@ -5,7 +5,7 @@ import { need } from "@/lib/session";
 import { setOrderStatusAction, updateOrderAction, deleteReservationAction, upsertOrderItemWithReservationAction } from "@/app/actions";
 import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
-import { Badge, Empty, Notice, PageHead } from "@/components/ui";
+import { Empty, Notice, PageHead, StatusBadge } from "@/components/ui";
 import { STATUS_LABEL, STATUS_TONE, fmtDate, fmtDateTime, movesWord, pos, toDateInput } from "@/lib/format";
 import { getAvailableStockMap } from "@/lib/reservations";
 
@@ -69,7 +69,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         title={`Заказ № ${order.number}`}
         subtitle={<>{order.clientName} · принят {fmtDate(order.createdAt)}{order.dueDate ? ` · срок ${fmtDate(order.dueDate)}` : ""}</>}
       >
-        <Badge tone={STATUS_TONE[order.status]}>{STATUS_LABEL[order.status] ?? order.status}</Badge>
+        <StatusBadge tone={STATUS_TONE[order.status]} label={STATUS_LABEL[order.status] ?? order.status} icon={order.status === "done" ? "check" : order.status === "canceled" ? "x" : order.status === "in_work" ? "clock" : "tag"} />
       </PageHead>
 
       <Flash sp={searchParams} />
@@ -113,7 +113,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                 </div>
               </div>
               <Notice icon="alert">Номер заказа должен быть уникальным. Изменения не влияют на уже списанные материалы.</Notice>
-              <div><button className="btn btn-primary">Сохранить заказ</button></div>
+              <div><button className="btn btn-soft" type="submit">Сохранить заказ</button></div>
             </form>
           </div>
         </details>
@@ -216,7 +216,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                     </div>
                   </div>
                   <Notice icon="alert">Нельзя зарезервировать больше свободного остатка. Отмена заказа снимает резерв.</Notice>
-                  <div><button className="btn btn-primary">Сохранить позицию и резерв</button></div>
+                  <div><button className="btn btn-soft" type="submit">Сохранить позицию и резерв</button></div>
                 </form>
               </div>
             ) : null}
@@ -252,7 +252,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             <dl className="kv">
               <dt>Номер</dt><dd>{order.number}</dd>
               <dt>Клиент</dt><dd>{order.clientName}</dd>
-              <dt>Статус</dt><dd><Badge tone={STATUS_TONE[order.status]}>{STATUS_LABEL[order.status] ?? order.status}</Badge></dd>
+              <dt>Статус</dt><dd><StatusBadge tone={STATUS_TONE[order.status]} label={STATUS_LABEL[order.status] ?? order.status} icon={order.status === "done" ? "check" : order.status === "canceled" ? "x" : order.status === "in_work" ? "clock" : "tag"} /></dd>
               <dt>Принят</dt><dd>{fmtDate(order.createdAt)}</dd>
               <dt>Срок</dt><dd>{order.dueDate ? fmtDate(order.dueDate) : "—"}</dd>
               <dt>Позиций</dt><dd>{materials.length}</dd>

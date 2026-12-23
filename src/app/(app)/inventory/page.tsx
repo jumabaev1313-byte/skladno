@@ -5,7 +5,7 @@ import { need } from "@/lib/session";
 import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
 import { InventoryForm, type InventoryRow } from "@/components/inventory-form";
-import { Badge, Empty, Notice, PageHead } from "@/components/ui";
+import { Empty, Notice, PageHead, StatusBadge } from "@/components/ui";
 import { fmtDateTime, productsWord } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -87,9 +87,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: SP
                   <summary>
                     <Icon name="layers" size={16} /> <span className="chev">▶</span>
                     <span style={{ flex: 1 }}>{fmtDateTime(s.createdAt)} · {s.user.name}</span>
-                    <Badge tone={changed ? "warn" : "success"}>
-                      {changed ? `Изменено позиций: ${changed}` : "Без расхождений"}
-                    </Badge>
+                    <StatusBadge tone={changed ? "warn" : "success"} label={changed ? `Расхождения: ${changed}` : "Без расхождений"} icon={changed ? "alert" : "check"} />
                   </summary>
                   <div className="panel-body">
                     {s.note ? <p className="small muted">{s.note}</p> : null}

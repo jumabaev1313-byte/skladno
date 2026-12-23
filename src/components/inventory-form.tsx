@@ -1,17 +1,27 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { applyInventoryAction } from "@/app/actions";
 import { Icon } from "./icon";
 import { Notice } from "./ui";
+import { ConfirmDialog } from "./confirm-dialog";
 
-function SubmitButton() {
+function SubmitButton({ onConfirm }: { onConfirm: () => void }) {
   const { pending } = useFormStatus();
   return (
-    <button className="btn btn-primary" type="submit" disabled={pending}>
-      <Icon name="check" size={16} /> {pending ? "Проводим... / Saqlanmoqda..." : "Провести инвентаризацию / Inventarizatsiyani o'tkazish"}
-    </button>
+    <ConfirmDialog
+      title="Подтвердить инвентаризацию?"
+      description="Сервер пересчитает остатки по фактическим значениям и создаст корректирующие движения только там, где есть расхождение. / Faqat farq bo'lgan joylarda tuzatish yaratiladi."
+      confirmLabel="Подтвердить"
+      cancelLabel="Отмена"
+      tone="primary"
+      onConfirm={onConfirm}
+    >
+      <button className="btn btn-primary" type="button" disabled={pending}>
+        <Icon name="check" size={18} /> {pending ? "Проводим... / Saqlanmoqda..." : "Подтвердить инвентаризацию / Tasdiqlash"}
+      </button>
+    </ConfirmDialog>
   );
 }
 
@@ -24,6 +34,7 @@ export type InventoryRow = {
 };
 
 export function InventoryForm({ rows, operationId, startedAt }: { rows: InventoryRow[]; operationId: string; startedAt: string }) {
+  const formRef = useRef<HTMLFormElement>(null);
   const [actual, setActual] = useState<Record<string, string>>(() =>
     Object.fromEntries(rows.map((r) => [r.productId, String(r.systemQty)])),
   );
@@ -36,13 +47,13 @@ export function InventoryForm({ rows, operationId, startedAt }: { rows: Inventor
   }));
 
   return (
-    <form action={applyInventoryAction} className="form">
+    <form ref={formRef} action={applyInventoryAction} className="form">
       <input type="hidden" name="back" value="/inventory" />
       <input type="hidden" name="operationId" value={operationId} />
       <input type="hidden" name="startedAt" value={startedAt} />
       <input type="hidden" name="items" value={JSON.stringify(items)} />
-      <div className="table-wrap">
-        <table>
+      <div className="table-wrap cards-mobile">
+        <table className="table-cards">
           <thead>
             <tr>
               <th>Товар / Tovar</th>
@@ -94,7 +105,7 @@ export function InventoryForm({ rows, operationId, startedAt }: { rows: Inventor
         qayta o'qiydi va faqat farq bo'lgan tovarlar bo'yicha tuzatishlar yaratadi.
       </Notice>
       <div>
-        <SubmitButton />
+        <SubmitButton onConfirm={() => formRef.current?.requestSubmit()} />
       </div>
     </form>
   );

@@ -8,7 +8,7 @@ import {
 } from "@/app/actions";
 import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
-import { Badge, Empty, Notice, PageHead } from "@/components/ui";
+import { Empty, Notice, PageHead, StatusBadge } from "@/components/ui";
 import { ROLE_LABEL, fmtDate, fmtDateTime, workersWord } from "@/lib/format";
 import { botDeepLink, botUrl } from "@/lib/telegram";
 
@@ -47,7 +47,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   return (
     <>
       <PageHead title="Сотрудники" subtitle="Приглашайте команду и управляйте доступом к складу.">
-        <a href="#invite" className="btn btn-primary"><Icon name="plus" size={16} /> Пригласить сотрудника</a>
+        <a href="#invite" className="btn btn-soft"><Icon name="plus" size={18} /> Пригласить сотрудника</a>
       </PageHead>
 
       <Flash sp={searchParams} />
@@ -61,13 +61,13 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
 
       <section className="card">
         <div className="card-head"><div><h2>Команда</h2><p>{workersWord(staff.length)} · доступ только по приглашению</p></div></div>
-        <div className="table-wrap" style={{ marginTop: 10 }}>
-          <table>
-            <thead><tr><th>Сотрудник</th><th>Роль</th><th>Доступ</th><th>Последнее действие</th><th /></tr></thead>
+        <div className="table-wrap cards-mobile" style={{ marginTop: 10 }}>
+          <table className="table-cards">
+            <thead><tr><th>Сотрудник</th><th>Роль</th><th>Доступ</th><th>Последнее действие</th><th className="right">Действия</th></tr></thead>
             <tbody>
               {staff.map((s) => (
                 <tr key={s.id}>
-                  <td>
+                  <td data-label="Сотрудник">
                     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                       <span className="avatar sm">{s.name.trim().charAt(0).toUpperCase()}</span>
                       <div>
@@ -76,31 +76,30 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                       </div>
                     </div>
                   </td>
-                  <td><Badge tone={s.role === "owner" ? "success" : "neutral"}>{ROLE_LABEL[s.role] ?? s.role}</Badge></td>
-                  <td>
+                  <td data-label="Роль"><StatusBadge tone={s.role === "owner" ? "success" : "neutral"} label={ROLE_LABEL[s.role] ?? s.role} icon={s.role === "owner" ? "shield" : "user"} /></td>
+                  <td data-label="Доступ">
                     <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
                       {s.telegramLinks.map((link) => (
-                        <Badge key={link.id} tone="success">
-                          <span className="dot" />Telegram {link.telegramId}
-                        </Badge>
+                        <StatusBadge key={link.id} tone="success" label={`Telegram ${link.telegramId}`} icon="send" />
                       ))}
-                      {s.passwordHash ? <Badge tone="info">Веб</Badge> : null}
-                      {s.telegramLinks.length === 0 && !s.passwordHash ? <Badge tone="warn">Нет доступа</Badge> : null}
+                      {s.passwordHash ? <StatusBadge tone="info" label="Веб-доступ" icon="globe" /> : null}
+                      {s.telegramLinks.length === 0 && !s.passwordHash ? <StatusBadge tone="warn" label="Нет доступа" icon="alert" /> : null}
                     </div>
                   </td>
-                  <td className="muted small">{last.get(s.id) ? fmtDateTime(last.get(s.id)) : "—"}</td>
-                  <td className="right">
-                    <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }}>
+                  <td data-label="Последнее действие" className="muted small">{last.get(s.id) ? fmtDateTime(last.get(s.id)) : "—"}</td>
+                  <td data-label="Действия" className="right">
+                    <div className="table-actions">
                       {s.telegramLinks.map((link) => (
                         <form action={unlinkTelegramAction} key={link.id}>
                           <input type="hidden" name="linkId" value={link.id} />
                           <input type="hidden" name="userId" value={s.id} />
                           <input type="hidden" name="back" value="/staff" />
-                          <button className="btn btn-sm btn-ghost" title={`Отвязать Telegram ${link.telegramId}`}>
+                          <button className="btn btn-sm" title={`Отвязать Telegram ${link.telegramId}`}>
                             Отвязать TG
                           </button>
                         </form>
                       ))}
+                      {s.telegramLinks.length === 0 ? <span className="small muted">—</span> : null}
                     </div>
                   </td>
                 </tr>
@@ -114,7 +113,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       <div className="four-col">
         {ROLE_CARDS.map((role) => (
           <div className="card card-pad" key={role.key}>
-            <Badge tone={role.tone}>{role.title}</Badge>
+            <StatusBadge tone={role.tone} label={role.title} icon={role.key === "owner" ? "shield" : role.key === "warehouse" ? "box" : role.key === "manager" ? "orders" : "layers"} />
             <p className="small muted" style={{ marginTop: 10 }}>{role.text}</p>
           </div>
         ))}
@@ -142,7 +141,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               </div>
             </div>
             <Notice icon="shield">Сотрудник сможет войти на сайте по этому телефону и паролю. Telegram-доступ остаётся отдельным.</Notice>
-            <div><button className="btn btn-primary">Сохранить доступ</button></div>
+            <div><button className="btn btn-soft" type="submit">Сохранить доступ</button></div>
           </form>
         </div>
       </details>
@@ -165,7 +164,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                 </select>
               </div>
               <div className="field" style={{ justifyContent: "flex-end" }}>
-                <button className="btn btn-primary">Создать приглашение</button>
+                <button className="btn btn-soft" type="submit">Создать приглашение</button>
               </div>
             </div>
             <Notice icon="send">Сотрудник открывает бота и отправляет <b>/start КОД</b>. Ссылка действует 3 дня.</Notice>

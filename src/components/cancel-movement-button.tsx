@@ -1,7 +1,9 @@
 "use client";
 
+import { useRef } from "react";
 import { cancelMovementAction } from "@/app/actions";
 import { Icon } from "./icon";
+import { ConfirmDialog } from "./confirm-dialog";
 
 export function CancelMovementButton({
   movementId,
@@ -10,24 +12,23 @@ export function CancelMovementButton({
   movementId: string;
   back: string;
 }) {
+  const formRef = useRef<HTMLFormElement>(null);
   return (
-    <form
-      action={cancelMovementAction}
-      onSubmit={(e) => {
-        if (
-          !window.confirm(
-            "Отменить это движение? Будет создана встречная запись и пересчитан остаток. / Bu harakatni bekor qilish? Qarama-qarshi yozuv yaratilib, qoldiq qayta hisoblanadi.",
-          )
-        ) {
-          e.preventDefault();
-        }
-      }}
-    >
+    <form ref={formRef} action={cancelMovementAction}>
       <input type="hidden" name="movementId" value={movementId} />
       <input type="hidden" name="back" value={back} />
-      <button className="btn btn-sm" type="submit" title="Отменить движение встречной записью / Harakatni qarama-qarshi yozuv bilan bekor qilish">
-        <Icon name="x" size={14} /> Отменить
-      </button>
+      <ConfirmDialog
+        title="Отменить движение?"
+        description="Будет создана встречная запись, а остаток пересчитается. / Qarama-qarshi yozuv yaratiladi."
+        confirmLabel="Да, отменить"
+        cancelLabel="Не отменять"
+        tone="danger"
+        onConfirm={() => formRef.current?.requestSubmit()}
+      >
+        <button className="btn btn-sm" type="button" title="Отменить движение / Bekor qilish">
+          <Icon name="x" size={16} /> Отменить
+        </button>
+      </ConfirmDialog>
     </form>
   );
 }

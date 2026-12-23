@@ -2,7 +2,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { need } from "@/lib/session";
 import { Icon } from "@/components/icon";
-import { Badge, Empty, PageHead, Stat } from "@/components/ui";
+import { Empty, PageHead, Stat, StatusBadge } from "@/components/ui";
 import { PurchaseActions } from "@/components/purchase-actions";
 import { fmtMoney, fmtMoneyShort, isLow, purchaseTarget } from "@/lib/format";
 import { getAvailableStockMap } from "@/lib/reservations";
@@ -80,8 +80,8 @@ export default async function Page() {
           />
         ) : (
           <>
-            <div className="table-wrap" style={{ marginTop: 10 }}>
-              <table>
+            <div className="table-wrap cards-mobile" style={{ marginTop: 10 }}>
+              <table className="table-cards">
                 <thead>
                   <tr>
                     <th>Товар</th>
@@ -96,16 +96,16 @@ export default async function Page() {
                 <tbody>
                   {rows.map((r) => (
                     <tr key={r.p.id}>
-                      <td>
+                      <td data-label="Товар">
                         <Link href={`/products/${r.p.id}`} className="strong">{r.p.name}</Link>
                         {r.p.code ? <div className="small muted">{r.p.code}</div> : null}
                       </td>
-                      <td className="right num strong" style={{ color: "var(--amber)" }}>{r.qty} {r.p.unit}</td>
-                      <td className="right num">{r.available} {r.p.unit}</td>
-                      <td className="right num muted">{r.p.minStock}</td>
-                      <td className="right"><Badge tone="warn">+{r.recommended} {r.p.unit}</Badge></td>
-                      <td className="right num">{r.p.purchasePrice ? fmtMoney(r.cost) : <span className="muted">—</span>}</td>
-                      <td>{r.qty === 0 ? <Badge tone="danger"><span className="dot" />Закончился</Badge> : <Badge tone="warn"><span className="dot" />Ниже минимума</Badge>}</td>
+                      <td data-label="Остаток" className="right num strong" style={{ color: "var(--amber)" }}>{r.qty} {r.p.unit}</td>
+                      <td data-label="Доступно" className="right num">{r.available} {r.p.unit}</td>
+                      <td data-label="Минимум" className="right num muted">{r.p.minStock}</td>
+                      <td data-label="Докупить" className="right"><StatusBadge tone="warn" label={`+${r.recommended} ${r.p.unit}`} icon="alert" /></td>
+                      <td data-label="Сумма" className="right num">{r.p.purchasePrice ? fmtMoney(r.cost) : <span className="muted">—</span>}</td>
+                      <td data-label="Статус">{r.qty === 0 ? <StatusBadge tone="danger" label="Закончился" icon="x" /> : <StatusBadge tone="warn" label="Ниже минимума" icon="alert" />}</td>
                     </tr>
                   ))}
                 </tbody>

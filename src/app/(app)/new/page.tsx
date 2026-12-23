@@ -111,7 +111,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                         <option key={unit} value={unit}>{unit}</option>
                       ))}
                     </select>
-                    <div className="small muted">Хранится в базовой единице товара / Tovarning asosiy birligida saqlanadi. Неизвестная единица или дробь будет отклонена.</div>
+                    <div className="field-hint">Хранится в базовой единице товара / Tovarning asosiy birligida saqlanadi.</div>
                   </div>
                 </div>
                 <div className="field">
@@ -125,12 +125,12 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                     : "Остаток уменьшится. Если остатка не хватит, запись будет отклонена — минус невозможен."}
                 </Notice>
 
-                <div style={{ display: "flex", gap: 10 }}>
-                  <button className="btn btn-primary btn-lg">
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                  <button className="btn btn-primary btn-lg" type="submit">
                     <Icon name={type === "in" ? "arrowDown" : "arrowUp"} size={17} />
                     Записать {type === "in" ? "приход" : "расход"}
                   </button>
-                  <Link href="/dashboard" className="btn btn-lg">Отмена</Link>
+                  <Link href="/dashboard" className="btn btn-lg">Отмена / Bekor qilish</Link>
                 </div>
               </form>
             )}

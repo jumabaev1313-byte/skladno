@@ -2,9 +2,10 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { need } from "@/lib/session";
 import { CancelMovementButton } from "@/components/cancel-movement-button";
+import { ReturnMovementButton } from "@/components/return-movement-button";
 import { Flash } from "@/components/flash";
 import { Icon } from "@/components/icon";
-import { Badge, Empty, PageHead, Stat } from "@/components/ui";
+import { Empty, PageHead, Stat, StatusBadge } from "@/components/ui";
 import { asPeriod, fmtDate, fmtTime, PERIOD_LABEL, periodStart, movesWord, pos, str } from "@/lib/format";
 import { startOfLocalDay } from "@/lib/time";
 
@@ -82,7 +83,7 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
   return (
     <>
       <PageHead title="Движения" subtitle="Приходы, расходы и исправления с именем сотрудника и временем.">
-        <Link href="/new" className="btn btn-primary"><Icon name="plus" size={16} /> Новая операция</Link>
+        <Link href="/new" className="btn btn-soft"><Icon name="plus" size={18} /> Новая операция</Link>
       </PageHead>
 
       <div className="grid stats" style={{ marginBottom: 16 }}>
@@ -99,8 +100,8 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
               <Link key={p} href={link({ range: p })} className={`chip${range === p ? " active" : ""}`}>{PERIOD_LABEL[p]}</Link>
             ))}
           </div>
-          <div className="right" style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-            <a className="btn btn-sm" href={exportHref}><Icon name="download" size={15} /> Экспорт</a>
+          <div className="right" style={{ marginLeft: "auto", display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <a className="btn" href={exportHref}><Icon name="download" size={18} /> Экспорт CSV</a>
           </div>
         </div>
 
@@ -126,53 +127,58 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
         </div>
 
         {list.length === 0 ? (
-          <Empty title="Движений не найдено" text="Измените период или фильтры, либо оформите новую операцию." icon="swap" action={<Link href="/new" className="btn btn-primary">Новая операция</Link>} />
+          <Empty title="Движений не найдено" text="Измените период или фильтры, либо оформите новую операцию." icon="swap" action={<Link href="/new" className="btn btn-soft">Новая операция</Link>} />
         ) : (
           <>
-            <div className="table-wrap">
-              <table>
+            <div className="table-wrap cards-mobile">
+              <table className="table-cards">
                 <thead>
-                  <tr><th>Время</th><th>Тип</th><th>Товар</th><th className="right">Количество</th><th>Сотрудник</th><th>Источник</th><th>Заказ / основание</th><th></th></tr>
+                  <tr><th>Время</th><th>Тип</th><th>Товар</th><th className="right">Количество</th><th>Сотрудник</th><th>Источник</th><th>Заказ / основание</th><th className="right">Действия</th></tr>
                 </thead>
                 <tbody>
-                  {list.slice(0, 200).map((m) => (
+                  {list.slice(0, 200).map((m) => {
+                    const canReturn = m.type === "OUT" && !m.reversedBy && (m.kind === "normal" || m.kind === "inventory") && canCancelRole;
+                    const canCancel = canCancelRole && !m.reversedBy && m.kind !== "reversal" && (u.role === "owner" || (m.userId === u.id && new Date(m.createdAt) >= todayStart));
+                    return (
                     <tr key={m.id}>
-                      <td className="nowrap">
+                      <td data-label="Время" className="nowrap">
                         <div className="num">{fmtTime(m.createdAt)}</div>
                         <div className="small muted">{fmtDate(m.createdAt)}</div>
                       </td>
-                      <td>{m.type === "IN" ? <Badge tone="success">Приход</Badge> : <Badge tone="danger">Расход</Badge>}</td>
-                      <td>
+                      <td data-label="Тип">
+                        {m.type === "IN"
+                          ? <StatusBadge tone="success" label="Приход" icon="arrowDown" />
+                          : <StatusBadge tone="danger" label="Расход" icon="arrowUp" />}
+                        {m.kind === "reversal" ? <div style={{marginTop:6}}><StatusBadge tone="neutral" label="Отмена" icon="x" /></div> : null}
+                        {m.kind === "return" ? <div style={{marginTop:6}}><StatusBadge tone="info" label="Возврат" icon="arrowDown" /></div> : null}
+                      </td>
+                      <td data-label="Товар">
                         <Link href={`/products/${m.productId}`} className="strong">{m.product.name}</Link>
                         {m.product.code ? <div className="small muted num">{m.product.code}</div> : null}
                       </td>
-                      <td className={`right num strong ${m.type === "IN" ? "qty-in" : "qty-out"}`}>
+                      <td data-label="Количество" className={`right num strong ${m.type === "IN" ? "qty-in" : "qty-out"}`}>
                         {m.type === "IN" ? "+" : "−"}{m.quantity} {m.product.unit}
                       </td>
-                      <td>{m.user.name}</td>
-                      <td>
-                        {m.source === "bot" ? (
-                          <Badge tone="info">бот</Badge>
-                        ) : (
-                          <span className="small muted">веб</span>
-                        )}
+                      <td data-label="Сотрудник">{m.user.name}</td>
+                      <td data-label="Источник">
+                        {m.source === "bot"
+                          ? <StatusBadge tone="info" label="Бот" icon="send" />
+                          : <StatusBadge tone="neutral" label="Веб" icon="globe" />}
                       </td>
-                      <td className="muted">
+                      <td data-label="Заказ / основание" className="muted">
                         {m.order ? <Link href={`/orders/${m.orderId}`} className="strong" style={{ color: "var(--green)" }}>№ {m.order.number}</Link> : (m.note || "Без заказа / Buyurtmasiz")}
-                        {m.reversedBy ? <div className="small muted">Отменено / Bekor qilingan</div> : null}
-                        {m.kind === "reversal" ? <div className="small muted">Отмена / Bekor qilish</div> : null}
-                        {m.kind === "return" ? <div className="small muted">Возврат / Qaytarish{m.reason ? `: ${m.reason}` : ""}</div> : null}
+                        {m.reversedBy ? <div className="small muted" style={{marginTop:4}}>Отменено / Bekor qilingan</div> : null}
+                        {m.reason ? <div className="small muted" style={{marginTop:4}}>Причина: {m.reason}</div> : null}
                       </td>
-                      <td className="right" style={{ display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }}>
-                        {m.type === "OUT" && !m.reversedBy && (m.kind === "normal" || m.kind === "inventory") && canCancelRole ? (
-                          <Link href={`/returns/new?movementId=${m.id}&back=${encodeURIComponent(back)}`} className="btn btn-sm">Вернуть</Link>
-                        ) : null}
-                        {canCancelRole && !m.reversedBy && m.kind !== "reversal" && (u.role === "owner" || (m.userId === u.id && new Date(m.createdAt) >= todayStart)) ? (
-                          <CancelMovementButton movementId={m.id} back={back} />
-                        ) : null}
+                      <td data-label="Действия" className="right">
+                        <div className="table-actions">
+                          {canReturn ? <ReturnMovementButton href={`/returns/new?movementId=${m.id}&back=${encodeURIComponent(back)}`} /> : null}
+                          {canCancel ? <CancelMovementButton movementId={m.id} back={back} /> : null}
+                          {!canReturn && !canCancel ? <span className="small muted">—</span> : null}
+                        </div>
                       </td>
                     </tr>
-                  ))}
+                  );})}
                 </tbody>
               </table>
             </div>

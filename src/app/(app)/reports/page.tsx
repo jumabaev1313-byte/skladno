@@ -4,7 +4,7 @@ import { need } from "@/lib/session";
 import { updatePlanAction } from "@/app/actions";
 import { Icon } from "@/components/icon";
 import { Flash } from "@/components/flash";
-import { Badge, Empty, Notice, PageHead, Stat } from "@/components/ui";
+import { Empty, Notice, PageHead, Stat, StatusBadge } from "@/components/ui";
 import {
   asPeriod, fmtDate, fmtMoney, fmtMoneyShort, isLow, monthStart, movesWord,
   PERIOD_LABEL, periodStart, pos, productsWord, purchaseTarget, str,
@@ -74,7 +74,7 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
   return (
     <>
       <PageHead title="Отчёты" subtitle="Приход, расход и закупки — вся картина за выбранный период.">
-        <a className="btn" href={exportHref}><Icon name="download" size={16} /> Экспорт</a>
+        <a className="btn" href={exportHref}><Icon name="download" size={18} /> Экспорт CSV</a>
       </PageHead>
 
       <Flash sp={Promise.resolve(sp)} />
@@ -98,7 +98,7 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
             <h2>План месяца</h2>
             <p>Сколько планируете закупить и списать в этом месяце — в сумах. Факт считается по закупочным ценам товаров.</p>
           </div>
-          <div className="right"><Badge tone={planDone ? "info" : "neutral"}>{planDone ? "План задан" : "Плана нет"}</Badge></div>
+          <div className="right"><StatusBadge tone={planDone ? "info" : "neutral"} label={planDone ? "План задан" : "Плана нет"} icon={planDone ? "check" : "clock"} /></div>
         </div>
         <div className="card-body" style={{ paddingTop: 14 }}>
           <div className="two-col" style={{ gap: 22 }}>
@@ -141,7 +141,7 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
                 <input className="input" name="planOut" inputMode="numeric" defaultValue={planOut || ""} placeholder="6 000 000" />
               </div>
               <div style={{ display: "flex", alignItems: "end" }}>
-                <button className="btn btn-primary" style={{ width: "100%" }}>Сохранить план</button>
+                <button className="btn btn-soft" style={{ width: "100%" }}>Сохранить план</button>
               </div>
             </form>
           ) : (
@@ -158,8 +158,8 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
           {low.length === 0 ? (
             <Empty title="Закупки не требуются" text="Ни одна позиция не опустилась ниже порога." icon="check" />
           ) : (
-            <div className="table-wrap" style={{ marginTop: 10 }}>
-              <table className="compact">
+            <div className="table-wrap cards-mobile" style={{ marginTop: 10 }}>
+              <table className="compact table-cards">
                 <thead><tr><th>Товар</th><th className="right">Остаток</th><th className="right">Минимум</th><th className="right">Докупить</th></tr></thead>
                 <tbody>
                   {low.slice(0, 10).map((p) => {
@@ -167,10 +167,10 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
                     const rec = Math.max(purchaseTarget(p) - qty, 1);
                     return (
                       <tr key={p.id}>
-                        <td><Link href={`/products/${p.id}`} className="strong">{p.name}</Link></td>
-                        <td className="right num strong" style={{ color: "var(--amber)" }}>{qty} {p.unit}</td>
-                        <td className="right num muted">{p.minStock}</td>
-                        <td className="right"><Badge tone="warn">+{rec} {p.unit}</Badge></td>
+                        <td data-label="Товар"><Link href={`/products/${p.id}`} className="strong">{p.name}</Link></td>
+                        <td data-label="Остаток" className="right num strong" style={{ color: "var(--amber)" }}>{qty} {p.unit}</td>
+                        <td data-label="Минимум" className="right num muted">{p.minStock}</td>
+                        <td data-label="Докупить" className="right"><StatusBadge tone="warn" label={`+${rec} ${p.unit}`} icon="alert" /></td>
                       </tr>
                     );
                   })}
@@ -185,20 +185,20 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
           {workerRows.length === 0 ? (
             <Empty title="Данных нет" text="За выбранный период движений не было." icon="users" />
           ) : (
-            <div className="table-wrap" style={{ marginTop: 10 }}>
-              <table className="compact">
+            <div className="table-wrap cards-mobile" style={{ marginTop: 10 }}>
+              <table className="compact table-cards">
                 <thead><tr><th>Сотрудник</th><th className="right">Приходы</th><th className="right">Расходы</th></tr></thead>
                 <tbody>
                   {workerRows.map((w) => (
                     <tr key={w.id}>
-                      <td>
+                      <td data-label="Сотрудник">
                         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                           <span className="avatar sm">{w.name.charAt(0).toUpperCase()}</span>
                           <span className="strong">{w.name}</span>
                         </div>
                       </td>
-                      <td className="right num qty-in">{w.in}</td>
-                      <td className="right num qty-out">{w.out}</td>
+                      <td data-label="Приходы" className="right num qty-in">{w.in}</td>
+                      <td data-label="Расходы" className="right num qty-out">{w.out}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -215,16 +215,16 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
         {orderRows.length === 0 ? (
           <Empty title="Расхода по заказам нет" text="Спишите материалы на заказ — и здесь появится итог." icon="orders" />
         ) : (
-          <div className="table-wrap" style={{ marginTop: 10 }}>
-            <table className="compact">
+          <div className="table-wrap cards-mobile" style={{ marginTop: 10 }}>
+            <table className="compact table-cards">
               <thead><tr><th>Заказ</th><th>Клиент</th><th className="right">Позиций</th><th className="right">Списано</th></tr></thead>
               <tbody>
                 {orderRows.slice(0, 12).map((o) => (
                   <tr key={o.id}>
-                    <td className="strong num">№ {o.number}</td>
-                    <td>{o.client}</td>
-                    <td className="right num muted">{o.positions.size}</td>
-                    <td className="right num">{o.qty}</td>
+                    <td data-label="Заказ" className="strong num">№ {o.number}</td>
+                    <td data-label="Клиент">{o.client}</td>
+                    <td data-label="Позиций" className="right num muted">{o.positions.size}</td>
+                    <td data-label="Списано" className="right num">{o.qty}</td>
                   </tr>
                 ))}
               </tbody>

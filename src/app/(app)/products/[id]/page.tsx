@@ -5,7 +5,7 @@ import { need } from "@/lib/session";
 import { archiveProductAction, updateProductAction } from "@/app/actions";
 import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
-import { Badge, Empty, Notice, PageHead } from "@/components/ui";
+import { Empty, Notice, PageHead, StatusBadge } from "@/components/ui";
 import { fmtDateTime, fmtMoney, isLow, pos } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -56,13 +56,13 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                   {p.isArchived ? (
-                    <Badge tone="neutral"><span className="dot" />В архиве</Badge>
+                    <StatusBadge tone="neutral" label="В архиве" icon="archive" />
                   ) : low ? (
-                    <Badge tone="warn"><span className="dot" />Ниже минимума</Badge>
+                    <StatusBadge tone="warn" label="Ниже минимума" />
                   ) : (
-                    <Badge tone="success"><span className="dot" />В наличии</Badge>
+                    <StatusBadge tone="success" label="В наличии" />
                   )}
-                  {p.code ? <Badge tone="neutral">{p.code}</Badge> : null}
+                  {p.code ? <StatusBadge tone="info" label={`Код: ${p.code}`} icon="tag" /> : null}
                 </div>
                 <div style={{ display: "flex", alignItems: "flex-end", gap: 12, marginTop: 14 }}>
                   <div className="big-number" style={low ? { color: "var(--amber)" } : p.isArchived ? { color: "var(--muted)" } : undefined}>{qty}</div>
@@ -85,17 +85,17 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
             {p.movements.length === 0 ? (
               <Empty title="Движений пока нет" text="Товар ещё не принимали и не списывали." icon="swap" />
             ) : (
-              <div className="table-wrap">
-                <table className="compact">
+              <div className="table-wrap cards-mobile">
+                <table className="compact table-cards">
                   <thead><tr><th>Когда</th><th>Тип</th><th>Кол-во</th><th>Сотрудник</th><th>Заказ</th></tr></thead>
                   <tbody>
                     {p.movements.map((m) => (
                       <tr key={m.id}>
-                        <td className="muted num nowrap">{fmtDateTime(m.createdAt)}</td>
-                        <td>{m.type === "IN" ? <Badge tone="success">Приход</Badge> : <Badge tone="danger">Расход</Badge>}</td>
-                        <td className={`num strong ${m.type === "IN" ? "qty-in" : "qty-out"}`}>{m.type === "IN" ? "+" : "−"}{m.quantity} {p.unit}</td>
-                        <td>{m.user.name}</td>
-                        <td className="muted">{m.order ? `№ ${m.order.number}` : m.note || "—"}</td>
+                        <td data-label="Когда" className="muted num nowrap">{fmtDateTime(m.createdAt)}</td>
+                        <td data-label="Тип">{m.type === "IN" ? <StatusBadge tone="success" label="Приход" icon="arrowDown" /> : <StatusBadge tone="danger" label="Расход" icon="arrowUp" />}</td>
+                        <td data-label="Кол-во" className={`num strong ${m.type === "IN" ? "qty-in" : "qty-out"}`}>{m.type === "IN" ? "+" : "−"}{m.quantity} {p.unit}</td>
+                        <td data-label="Сотрудник">{m.user.name}</td>
+                        <td data-label="Заказ" className="muted">{m.order ? `№ ${m.order.number}` : m.note || "—"}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -225,7 +225,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                 </div>
               </div>
               <Notice icon="alert">Остаток меняется только через приход и расход — здесь редактируются карточка, цены и порог закупки.</Notice>
-              <div><button className="btn btn-primary">Сохранить изменения</button></div>
+              <div><button className="btn btn-soft" type="submit">Сохранить изменения</button></div>
             </form>
           </div>
         </details>
