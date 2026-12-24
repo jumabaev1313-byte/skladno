@@ -220,6 +220,21 @@ img { max-width: 100%; }
 .btn[disabled] { opacity: .55; cursor: not-allowed; }
 .btn svg { flex: none; }
 
+/* language switcher */
+.lang-switch {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 2px; border-radius: 10px; border: 1px solid var(--line-strong); background: #f3f6f3;
+}
+.lang-btn {
+  min-width: 44px; min-height: 44px; padding: 6px 10px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--muted); font-size: 13px; font-weight: 700;
+  letter-spacing: .03em; cursor: pointer; transition: background .12s, color .12s;
+}
+.lang-btn:hover { color: var(--ink); }
+.lang-btn.active { background: #fff; color: var(--green); box-shadow: 0 1px 2px rgba(20, 30, 24, .1); }
+.lang-btn:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.auth-brand .lang-switch, .auth-foot .lang-switch { justify-self: center; }
+
 /* ---------- cards ---------- */
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .card-pad { padding: 20px; }

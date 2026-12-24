@@ -4,43 +4,46 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Icon, type IconName } from "./icon";
 import { logoutAction } from "@/app/actions";
+import { LanguageSwitch } from "./language-switch";
+import { dict, type Dict, type Locale } from "@/lib/i18n";
 
-type NavItem = { href: string; label: string; icon: IconName; badge?: number };
+type NavKey = keyof Dict["nav"];
+type NavItem = { href: string; key: NavKey; icon: IconName; badge?: number };
 
 const MAIN: NavItem[] = [
-  { href: "/dashboard", label: "Обзор", icon: "grid" },
-  { href: "/products", label: "Товары и остатки", icon: "box" },
-  { href: "/inventory", label: "Инвентаризация", icon: "layers" },
-  { href: "/purchases", label: "Список закупок", icon: "orders" },
-  { href: "/movements", label: "Движения", icon: "swap" },
-  { href: "/orders", label: "Заказы", icon: "orders" },
-  { href: "/staff", label: "Сотрудники", icon: "users" },
-  { href: "/reports", label: "Отчёты", icon: "chart" },
+  { href: "/dashboard", key: "dashboard", icon: "grid" },
+  { href: "/products", key: "products", icon: "box" },
+  { href: "/inventory", key: "inventory", icon: "layers" },
+  { href: "/purchases", key: "purchases", icon: "orders" },
+  { href: "/movements", key: "movements", icon: "swap" },
+  { href: "/orders", key: "orders", icon: "orders" },
+  { href: "/staff", key: "staff", icon: "users" },
+  { href: "/reports", key: "reports", icon: "chart" },
 ];
 
 const FOOT: NavItem[] = [
-  { href: "/settings", label: "Настройки", icon: "settings" },
-  { href: "/help", label: "Помощь", icon: "help" },
+  { href: "/settings", key: "settings", icon: "settings" },
+  { href: "/help", key: "help", icon: "help" },
 ];
 
-const TITLES: Record<string, string> = {
-  "/dashboard": "Обзор",
-  "/products": "Товары и остатки",
-  "/inventory": "Инвентаризация",
-  "/purchases": "Список закупок",
-  "/movements": "Движения",
-  "/orders": "Заказы",
-  "/staff": "Сотрудники",
-  "/reports": "Отчёты",
-  "/settings": "Настройки",
-  "/new": "Новая операция",
-  "/help": "Помощь",
+const TITLES: Record<string, NavKey> = {
+  "/dashboard": "dashboard",
+  "/products": "products",
+  "/inventory": "inventory",
+  "/purchases": "purchases",
+  "/movements": "movements",
+  "/orders": "orders",
+  "/staff": "staff",
+  "/reports": "reports",
+  "/settings": "settings",
+  "/new": "new",
+  "/help": "help",
 };
 
-function sectionTitle(pathname: string) {
-  if (TITLES[pathname]) return TITLES[pathname];
+function sectionTitle(pathname: string, d: Dict) {
+  if (TITLES[pathname]) return d.nav[TITLES[pathname]];
   const base = "/" + (pathname.split("/")[1] ?? "");
-  return TITLES[base] ?? "Рабочее пространство";
+  return TITLES[base] ? d.nav[TITLES[base]] : d.workspace;
 }
 
 function isActive(href: string, pathname: string) {
@@ -52,17 +55,28 @@ export function AppShell({
   user,
   company,
   lowCount = 0,
+  locale = "ru",
 }: {
   children: React.ReactNode;
   user: { name: string; role: string };
   company: string;
   lowCount?: number;
+  locale?: Locale;
 }) {
   const pathname = usePathname();
-  const title = sectionTitle(pathname);
+  const d = dict[locale];
+  const title = sectionTitle(pathname, d);
   const initial = (user.name || "?").trim().charAt(0).toUpperCase();
   const isDemo = user.role === "viewer";
-  const roleLabel = isDemo ? "Демо-доступ" : user.role === "owner" ? "Кабинет владельца" : user.role === "warehouse" ? "Кладовщик" : user.role === "manager" ? "Менеджер" : "Производство";
+  const roleLabel = isDemo
+    ? d.demoAccess
+    : user.role === "owner"
+      ? d.ownerCabinet
+      : user.role === "warehouse"
+        ? d.warehouseRole
+        : user.role === "manager"
+          ? d.managerRole
+          : d.productionRole;
 
   const exportKind = isDemo
     ? null
@@ -77,7 +91,7 @@ export function AppShell({
           <span className="brand-mark"><Icon name="box" size={20} /></span>
           <span>
             <span className="brand-name">складно</span>
-            <span className="brand-tag">Порядок в каждом движении</span>
+            <span className="brand-tag">{d.brandTag}</span>
           </span>
         </Link>
 
@@ -85,17 +99,18 @@ export function AppShell({
           <span className="company-ico"><Icon name="building" size={17} /></span>
           <span style={{ minWidth: 0 }}>
             <b className="truncate">{company}</b>
-            <small>Основной склад</small>
+            <small>{d.mainWarehouse}</small>
           </span>
         </div>
 
         <nav className="nav">
           {nav.map((i) => {
             const active = isActive(i.href, pathname);
+            const label = d.nav[i.key];
             return (
-              <Link key={i.href} href={i.href} title={i.label} aria-current={active ? "page" : undefined} className={`nav-link${active ? " active" : ""}`}>
+              <Link key={i.href} href={i.href} title={label} aria-current={active ? "page" : undefined} className={`nav-link${active ? " active" : ""}`}>
                 <Icon name={i.icon} size={18} className="ico" />
-                <span>{i.label}</span>
+                <span>{label}</span>
                 {i.badge ? <span className="badge-count">{i.badge}</span> : null}
               </Link>
             );
@@ -103,10 +118,11 @@ export function AppShell({
           <div className="nav-sep" />
           {FOOT.map((i) => {
             const active = isActive(i.href, pathname);
+            const label = d.nav[i.key];
             return (
-              <Link key={i.href} href={i.href} title={i.label} aria-current={active ? "page" : undefined} className={`nav-link${active ? " active" : ""}`}>
+              <Link key={i.href} href={i.href} title={label} aria-current={active ? "page" : undefined} className={`nav-link${active ? " active" : ""}`}>
                 <Icon name={i.icon} size={18} className="ico" />
-                <span>{i.label}</span>
+                <span>{label}</span>
               </Link>
             );
           })}
@@ -117,10 +133,10 @@ export function AppShell({
             <span className="avatar">{initial}</span>
             <span style={{ minWidth: 0 }}>
               <b className="truncate">{roleLabel}</b>
-              <small>{isDemo ? "Только просмотр" : user.role === "owner" ? "Полный доступ" : "Рабочий доступ"}</small>
+              <small>{isDemo ? d.viewOnly : user.role === "owner" ? d.fullAccess : d.workAccess}</small>
             </span>
             <form action={logoutAction}>
-              <button className="icon-btn" title="Выйти" aria-label="Выйти"><Icon name="logout" size={17} /></button>
+              <button className="icon-btn" title={d.logout} aria-label={d.logout}><Icon name="logout" size={17} /></button>
             </form>
           </div>
         </div>
@@ -129,28 +145,29 @@ export function AppShell({
       <div className="main">
         <header className="topbar">
           <div className="crumbs">
-            <span className="root">Рабочее пространство</span>
+            <span className="root">{d.workspace}</span>
             <span className="sep root">/</span>
             <b>{title}</b>
           </div>
           <div className="top-actions">
+            <LanguageSwitch locale={locale} />
             {isDemo && (
-              <span className="badge info" title="Изменения в демо-режиме недоступны">Демо-режим</span>
+              <span className="badge info" title={d.demoHint}>{d.demoMode}</span>
             )}
             {exportKind && (
-              <a className="btn" href={`/api/export/${exportKind}`} title="Экспорт в Excel">
+              <a className="btn" href={`/api/export/${exportKind}`} title={d.exportExcel}>
                 <Icon name="download" size={16} />
-                <span>Экспорт в Excel</span>
+                <span>{d.exportExcel}</span>
               </a>
             )}
             {!isDemo && (
-              <Link href="/new" className="btn btn-primary" title="Новая операция">
+              <Link href="/new" className="btn btn-primary" title={d.newOperation}>
                 <Icon name="plus" size={16} />
-                <span>Новая операция</span>
+                <span>{d.newOperation}</span>
               </Link>
             )}
             <form action={logoutAction} className="mobile-only">
-              <button className="icon-btn" title="Выйти" aria-label="Выйти"><Icon name="logout" size={18} /></button>
+              <button className="icon-btn" title={d.logout} aria-label={d.logout}><Icon name="logout" size={18} /></button>
             </form>
           </div>
         </header>

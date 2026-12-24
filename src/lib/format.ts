@@ -1,3 +1,5 @@
+import { MONTHS_UZ, WEEKDAYS_UZ, type Locale } from "./i18n";
+
 export const MONTHS = [
   "января", "февраля", "марта", "апреля", "мая", "июня",
   "июля", "августа", "сентября", "октября", "ноября", "декабря",
@@ -7,10 +9,11 @@ export const WEEKDAYS = [
   "Воскресенье", "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота",
 ];
 
-export function fmtDate(d: Date | string | null | undefined) {
+export function fmtDate(d: Date | string | null | undefined, locale: Locale = "ru") {
   if (!d) return "—";
   const date = typeof d === "string" ? new Date(d) : d;
-  return `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
+  const months = locale === "uz" ? MONTHS_UZ : MONTHS;
+  return `${date.getDate()} ${months[date.getMonth()]} ${date.getFullYear()}`;
 }
 
 export function fmtDateShort(d: Date | string | null | undefined) {
@@ -19,9 +22,9 @@ export function fmtDateShort(d: Date | string | null | undefined) {
   return `${String(date.getDate()).padStart(2, "0")}.${String(date.getMonth() + 1).padStart(2, "0")}.${date.getFullYear()}`;
 }
 
-export function fmtTime(d: Date | string) {
+export function fmtTime(d: Date | string, locale: Locale = "ru") {
   const date = typeof d === "string" ? new Date(d) : d;
-  return date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleTimeString(locale === "uz" ? "uz-UZ" : "ru-RU", { hour: "2-digit", minute: "2-digit" });
 }
 
 export function toDateInput(d: Date | string | null | undefined) {
@@ -31,16 +34,18 @@ export function toDateInput(d: Date | string | null | undefined) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-export function fmtDateTime(d: Date | string | null | undefined) {
+export function fmtDateTime(d: Date | string | null | undefined, locale: Locale = "ru") {
   if (!d) return "—";
-  return `${fmtDate(d)}, ${fmtTime(d)}`;
+  return `${fmtDate(d, locale)}, ${fmtTime(d, locale)}`;
 }
 
-export function todayTitle(d = new Date()) {
-  return `${WEEKDAYS[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+export function todayTitle(d = new Date(), locale: Locale = "ru") {
+  const weekdays = locale === "uz" ? WEEKDAYS_UZ : WEEKDAYS;
+  const months = locale === "uz" ? MONTHS_UZ : MONTHS;
+  return `${weekdays[d.getDay()]}, ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
 }
 
-export function plural(n: number, forms: [string, string, string]) {
+export function plural(n: number, forms: readonly [string, string, string]) {
   const abs = Math.abs(n) % 100;
   const last = abs % 10;
   if (abs > 10 && abs < 20) return forms[2];
@@ -57,18 +62,20 @@ export const productsWord = (n: number) => `${n} ${plural(n, ["товар", "т�
 export const picksWord = (n: number) => `${n} ${plural(n, ["позиция", "позиции", "позиций"])}`;
 
 const nf = new Intl.NumberFormat("ru-RU");
+const nfUz = new Intl.NumberFormat("uz-UZ");
 
 // Деньги храним в сумах целыми числами. Так проще считать и не терять копейки.
-export function fmtMoney(n: number | null | undefined) {
-  return `${nf.format(Math.round(n || 0))} сум`;
+export function fmtMoney(n: number | null | undefined, locale: Locale = "ru") {
+  return `${(locale === "uz" ? nfUz : nf).format(Math.round(n || 0))} ${locale === "uz" ? "so‘m" : "сум"}`;
 }
 
-export function fmtMoneyShort(n: number | null | undefined) {
+export function fmtMoneyShort(n: number | null | undefined, locale: Locale = "ru") {
   const v = Math.round(n || 0);
-  if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} млрд`;
-  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, "")} млн`;
-  if (v >= 10_000) return `${Math.round(v / 1_000)} тыс`;
-  return nf.format(v);
+  const nfLocale = locale === "uz" ? nfUz : nf;
+  if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(1).replace(/\.0$/, "")} ${locale === "uz" ? "mlrd" : "млрд"}`;
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, "")} ${locale === "uz" ? "mln" : "млн"}`;
+  if (v >= 10_000) return `${Math.round(v / 1_000)} ${locale === "uz" ? "ming" : "тыс"}`;
+  return nfLocale.format(v);
 }
 
 export function monthStart(d = new Date()) {

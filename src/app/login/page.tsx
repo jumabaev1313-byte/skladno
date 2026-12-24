@@ -2,14 +2,19 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { loginAction } from "@/app/actions";
 import { me } from "@/lib/session";
+import { dict } from "@/lib/i18n";
+import { getLocale } from "@/lib/locale";
 import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
+import { LanguageSwitch } from "@/components/language-switch";
 
 export const dynamic = "force-dynamic";
 
 export default async function Page({ searchParams }: { searchParams: SP }) {
   const u = await me();
   if (u) redirect("/dashboard");
+  const locale = await getLocale();
+  const d = dict[locale].auth;
 
   return (
     <div className="auth-wrap">
@@ -17,21 +22,22 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <div className="auth-brand">
           <span className="brand-mark" aria-hidden="true"><Icon name="box" size={26} /></span>
           <div>
-            <p className="small muted" style={{ marginBottom: 4 }}>Учёт склада / Ombor hisobi</p>
+            <p className="small muted" style={{ marginBottom: 4 }}>{d.subtitle}</p>
             <h1>складно</h1>
-            <p>Порядок в каждом движении</p>
+            <p>{d.tagline}</p>
           </div>
+          <LanguageSwitch locale={locale} />
         </div>
 
         <div className="card card-pad">
-          <h2 style={{ fontSize: 24, letterSpacing: "-.01em", marginBottom: 6 }}>Вход в систему</h2>
+          <h2 style={{ fontSize: 24, letterSpacing: "-.01em", marginBottom: 6 }}>{d.loginTitle}</h2>
           <p className="muted" style={{ marginBottom: 18, fontSize: 15 }}>
-            Введите телефон и пароль. Телефон можно в любом удобном формате.
+            {d.loginLead}
           </p>
           <Flash sp={searchParams} />
           <form action={loginAction} className="form">
             <div className="field">
-              <label htmlFor="phone">Телефон</label>
+              <label htmlFor="phone">{d.phone}</label>
               <input
                 id="phone"
                 className="input"
@@ -44,28 +50,28 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                 spellCheck={false}
                 required
               />
-              <div className="field-hint">Например: +998 90 123 45 67</div>
+              <div className="field-hint">{d.phoneHint}</div>
             </div>
             <div className="field">
-              <label htmlFor="password">Пароль</label>
+              <label htmlFor="password">{d.password}</label>
               <input
                 id="password"
                 className="input"
                 name="password"
                 type="password"
-                placeholder="Введите пароль"
+                placeholder={d.passwordPlaceholder}
                 autoComplete="current-password"
                 required
               />
             </div>
             <button className="btn btn-primary btn-lg" type="submit" style={{ width: "100%", marginTop: 4 }}>
-              Войти
+              {d.loginSubmit}
             </button>
           </form>
         </div>
 
         <div className="auth-foot">
-          Нет аккаунта? <Link href="/register">Создать компанию</Link>
+          {d.noAccount} <Link href="/register">{d.createCompany}</Link>
         </div>
       </div>
     </div>
