@@ -13,6 +13,9 @@ import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
 import { Badge, Notice, PageHead } from "@/components/ui";
 import { fmtDateTime, str } from "@/lib/format";
+import { dict } from "@/lib/i18n";
+import { getLocale } from "@/lib/locale";
+import { localizeMessage } from "@/lib/messages";
 import { FORECAST_RULE_TEXT, validateForecastSettings } from "@/lib/settings";
 import { appTimezone } from "@/lib/time";
 import { botDeepLink, botUrl } from "@/lib/telegram";
@@ -21,6 +24,9 @@ export const dynamic = "force-dynamic";
 
 export default async function Page({ searchParams }: { searchParams: SP }) {
   const u = await need();
+  const locale = await getLocale();
+  const d = dict[locale].settings;
+  const c = dict[locale].common;
   const sp = await searchParams;
   const linkCode = str(sp.link);
 
@@ -41,7 +47,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   if (!company || !user) return null;
   const myLinks = user.telegramLinks;
 
-  const categories = [...new Set(products.map((p) => p.category || "Другое"))].sort((a, b) => a.localeCompare(b, "ru"));
+  const categories = [...new Set(products.map((p) => p.category || c.other))].sort((a, b) => a.localeCompare(b, locale));
   const owner = u.role === "owner";
   const deepLink = linkCode ? botDeepLink(linkCode) : "";
   const timezone = appTimezone();
@@ -54,152 +60,145 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
     });
   } catch (error) {
     // ту же функцию использует серверное действие при сохранении формы
-    forecastError = error instanceof Error ? error.message : "Проверьте пороговые значения";
+    forecastError = localizeMessage(error instanceof Error ? error.message : d.forecastError, locale);
   }
 
   return (
     <>
-      <PageHead title="Настройки" subtitle="Профиль, безопасность, компания и уведомления владельца." />
-      <Flash sp={searchParams} />
+      <PageHead title={d.title} subtitle={d.subtitle} />
+      <Flash sp={searchParams} locale={locale} />
 
-      {!owner ? <Notice tone="warn">Настройки компании и уведомлений может менять только владелец.</Notice> : null}
+      {!owner ? <Notice tone="warn">{d.ownerOnly}</Notice> : null}
 
       <div className="two-col">
         <div className="grid">
           <section className="card">
-            <div className="card-head"><div><h2>Профиль</h2><p>Имя и телефон, по которым вы входите в панель.</p></div></div>
+            <div className="card-head"><div><h2>{d.profileTitle}</h2><p>{d.profileLead}</p></div></div>
             <div className="card-body">
               <form action={updateProfileAction} className="form">
                 <div className="form-row">
                   <div className="field">
-                    <label>Имя</label>
+                    <label>{d.nameLabel}</label>
                     <input className="input" name="name" defaultValue={user.name} required />
                   </div>
                   <div className="field">
-                    <label>Телефон для входа</label>
+                    <label>{d.phoneLabel}</label>
                     <input className="input" name="phone" type="tel" defaultValue={user.phone ?? ""} placeholder="+998 90 000 00 00" required />
                   </div>
                 </div>
-                <div><button className="btn btn-primary">Сохранить профиль</button></div>
+                <div><button className="btn btn-primary">{d.saveProfile}</button></div>
               </form>
             </div>
           </section>
 
           <section className="card">
-            <div className="card-head"><div><h2>Компания</h2><p>Название видно сотрудникам в боте и веб-панели.</p></div></div>
+            <div className="card-head"><div><h2>{d.companyTitle}</h2><p>{d.companyLead}</p></div></div>
             <div className="card-body">
               <form action={updateCompanyAction} className="form">
                 <div className="field">
-                  <label>Название компании</label>
+                  <label>{d.companyLabel}</label>
                   <input className="input" name="company" defaultValue={company.name} disabled={!owner} required />
                 </div>
-                <div><button className="btn btn-primary" disabled={!owner}>Сохранить</button></div>
+                <div><button className="btn btn-primary" disabled={!owner}>{d.save}</button></div>
               </form>
             </div>
           </section>
 
           <section className="card">
-            <div className="card-head"><div><h2>Интерфейс и уведомления</h2><p>Язык бота и утренняя сводка владельцу в Telegram.</p></div></div>
+            <div className="card-head"><div><h2>{d.prefsTitle}</h2><p>{d.prefsLead}</p></div></div>
             <div className="card-body">
               <form action={updatePrefsAction} className="form">
                 <div className="form-row">
                   <div className="field">
-                    <label>Язык бота</label>
+                    <label>{d.botLangLabel}</label>
                     <select className="select" name="language" defaultValue={company.language} disabled={!owner}>
-                      <option value="ru">Русский</option>
-                      <option value="uz">Oʻzbekcha</option>
+                      <option value="ru">{d.ruLabel}</option>
+                      <option value="uz">{d.uzLabel}</option>
                     </select>
                   </div>
                   <div className="field">
-                    <label>Время утренней сводки</label>
+                    <label>{d.reportTimeLabel}</label>
                     <input className="input" name="reportTime" type="time" defaultValue={company.reportTime} disabled={!owner} />
                   </div>
                 </div>
                 <div className="form-row three">
                   <div className="field">
-                    <label>Низкий остаток, дней</label>
+                    <label>{d.lowDaysLabel}</label>
                     <input className="input" name="lowDays" type="number" min={1} step={1} defaultValue={company.lowDays} disabled={!owner} required />
                   </div>
                   <div className="field">
-                    <label>Прогноз, дней</label>
+                    <label>{d.forecastDaysLabel}</label>
                     <input className="input" name="forecastDays" type="number" min={1} step={1} defaultValue={company.forecastDays} disabled={!owner} required />
                   </div>
                   <div className="field">
-                    <label>Залежалый товар, дней</label>
+                    <label>{d.staleDaysLabel}</label>
                     <input className="input" name="staleDays" type="number" min={1} step={1} defaultValue={company.staleDays} disabled={!owner} required />
                   </div>
                 </div>
-                <p className="small muted">Правило: {FORECAST_RULE_TEXT}.</p>
+                <p className="small muted">{d.ruleLabel} {locale === "uz" ? d.forecastRuleText : FORECAST_RULE_TEXT}.</p>
                 {forecastError ? <Notice tone="warn">{forecastError}</Notice> : null}
                 <label style={{ display: "flex", alignItems: "center", gap: 9, fontSize: 13.5 }}>
                   <input type="checkbox" name="morningReport" defaultChecked={company.morningReport} disabled={!owner} />
-                  Присылать владельцу утреннюю сводку в Telegram
+                  {d.morningReportLabel}
                 </label>
-                <p className="small muted">
-                  Часовой пояс: {timezone}. Сводка уходит один раз в день после указанного времени.
-                </p>
-                <div><button className="btn btn-primary" disabled={!owner}>Сохранить настройки</button></div>
+                <p className="small muted">{d.timezoneText.replace("{timezone}", timezone)}</p>
+                <div><button className="btn btn-primary" disabled={!owner}>{d.savePrefs}</button></div>
               </form>
             </div>
           </section>
 
           <section className="card" id="monthly-report">
-            <div className="card-head"><div><h2>Месячный отчёт</h2><p>Итоги прошлого месяца и файл со всеми товарами — владельцам в Telegram.</p></div></div>
+            <div className="card-head"><div><h2>{d.monthlyTitle}</h2><p>{d.monthlyLead}</p></div></div>
             <div className="card-body">
               <form action={updateReportAction} className="form">
                 <label style={{ display: "flex", alignItems: "center", gap: 9, fontSize: 13.5 }}>
                   <input type="checkbox" name="reportEnabled" defaultChecked={company.reportEnabled} disabled={!owner} />
-                  Присылать месячный отчёт владельцам
+                  {d.monthlyEnabledLabel}
                 </label>
                 <div className="form-row">
                   <div className="field">
-                    <label>День месяца</label>
+                    <label>{d.reportDayLabel}</label>
                     <select className="select" name="reportDay" defaultValue={company.reportDay === 0 ? "last" : String(company.reportDay)} disabled={!owner}>
-                      {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
-                        <option key={d} value={d}>{d}</option>
+                      {Array.from({ length: 28 }, (_, i) => i + 1).map((day) => (
+                        <option key={day} value={day}>{day}</option>
                       ))}
-                      <option value="last">Последний день месяца</option>
+                      <option value="last">{d.lastDay}</option>
                     </select>
                   </div>
                   <div className="field">
-                    <label>Час отправки ({timezone})</label>
+                    <label>{d.reportHourLabel.replace("{timezone}", timezone)}</label>
                     <input className="input" name="reportHour" type="number" min={0} max={23} defaultValue={company.reportHour} disabled={!owner} />
                   </div>
                 </div>
-                <p className="small muted">
-                  В отчёт входят движения за прошлый полный месяц и остатки на день отправки.
-                  Проверка идёт регулярно (на бесплатном Vercel — раз в сутки, через GitHub Actions —
-                  каждые 5 минут), поэтому отчёт может прийти чуть позже выбранного часа.
-                  Если день пропущен, он отправится при следующей проверке.
-                </p>
-                <div><button className="btn btn-primary" disabled={!owner}>Сохранить отчёт</button></div>
+                <p className="small muted">{d.monthlyText}</p>
+                <div><button className="btn btn-primary" disabled={!owner}>{d.saveReport}</button></div>
               </form>
             </div>
           </section>
 
           <section className="card" id="security">
-            <div className="card-head"><div><h2>Безопасность</h2><p>Смена пароля для входа в панель.</p></div></div>
+            <div className="card-head"><div><h2>{d.securityTitle}</h2><p>{d.securityLead}</p></div></div>
             <div className="card-body">
               {user.passwordHash ? (
                 <form action={changePasswordAction} className="form">
                   <div className="field">
-                    <label>Текущий пароль</label>
+                    <label>{d.currentPassword}</label>
                     <input className="input" name="current" type="password" autoComplete="current-password" required />
                   </div>
                   <div className="form-row">
                     <div className="field">
-                      <label>Новый пароль</label>
+                      <label>{d.newPassword}</label>
                       <input className="input" name="next" type="password" minLength={6} autoComplete="new-password" required />
                     </div>
                     <div className="field">
-                      <label>Повторите новый пароль</label>
+                      <label>{d.repeatPassword}</label>
                       <input className="input" name="repeat" type="password" minLength={6} autoComplete="new-password" required />
                     </div>
                   </div>
-                  <div><button className="btn btn-primary">Изменить пароль</button></div>
+                  <div><button className="btn btn-primary">{d.changePassword}</button></div>
                 </form>
               ) : (
-                <Notice tone="warn">У этого аккаунта нет пароля — вход только через Telegram. Владелец может задать пароль в разделе «Сотрудники».</Notice>
+                <Notice tone="warn">{d.noPasswordNotice}</Notice>
               )}
             </div>
           </section>
@@ -207,42 +206,40 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
 
         <div className="grid">
           <section className="card card-pad">
-            <div className="section-title" style={{ margin: "0 0 14px" }}><h2>Сводка</h2></div>
+            <div className="section-title" style={{ margin: "0 0 14px" }}><h2>{d.summaryTitle}</h2></div>
             <dl className="kv">
-              <dt>Компания</dt><dd>{company.name}</dd>
-              <dt>Сотрудников</dt><dd>{users}</dd>
-              <dt>Товаров</dt><dd>{products.length}</dd>
-              <dt>Категорий</dt><dd>{categories.length}</dd>
-              <dt>Telegram-бот</dt><dd>{process.env.TELEGRAM_BOT_TOKEN ? <Badge tone="success">Настроен</Badge> : <Badge tone="warn">Токен не задан</Badge>}</dd>
-              <dt>Мой Telegram</dt><dd>{myLinks.length > 0 ? <Badge tone="success">Привязан</Badge> : <Badge tone="neutral">Не привязан</Badge>}</dd>
-              <dt>Язык</dt><dd>{company.language === "uz" ? "Oʻzbekcha" : "Русский"}</dd>
+              <dt>{d.dtCompany}</dt><dd>{company.name}</dd>
+              <dt>{d.dtStaff}</dt><dd>{users}</dd>
+              <dt>{d.dtProducts}</dt><dd>{products.length}</dd>
+              <dt>{d.dtCategories}</dt><dd>{categories.length}</dd>
+              <dt>{d.dtBot}</dt><dd>{process.env.TELEGRAM_BOT_TOKEN ? <Badge tone="success">{d.dtConfigured}</Badge> : <Badge tone="warn">{d.dtNoToken}</Badge>}</dd>
+              <dt>{d.dtMyTg}</dt><dd>{myLinks.length > 0 ? <Badge tone="success">{d.dtLinked}</Badge> : <Badge tone="neutral">{d.dtNotLinked}</Badge>}</dd>
+              <dt>{d.dtLanguage}</dt><dd>{company.language === "uz" ? d.uzLabel : d.ruLabel}</dd>
             </dl>
           </section>
 
           <section className="card card-pad" id="telegram">
-            <div className="section-title" style={{ margin: "0 0 10px" }}><h2>Мой Telegram</h2></div>
+            <div className="section-title" style={{ margin: "0 0 10px" }}><h2>{d.myTgTitle}</h2></div>
             {myLinks.length > 0 ? (
               <>
                 <p className="small muted">
-                  {owner
-                    ? "Сюда приходят утренняя сводка, месячный отчёт и уведомления о низком остатке. "
-                    : "Через этот Telegram вы работаете с ботом. "}
-                  Последняя сводка: {company.lastReportAt ? fmtDateTime(company.lastReportAt) : "ещё не отправлялась"}.
+                  {owner ? d.ownerTgText : d.workerTgText}{" "}
+                  {d.lastReport} {company.lastReportAt ? fmtDateTime(company.lastReportAt, locale) : d.notSent}.
                 </p>
                 <div style={{ marginTop: 12, display: "grid", gap: 8 }}>
                   {myLinks.map((link) => (
                     <div key={link.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
                       <div>
                         <div className="strong">Telegram ID {link.telegramId}</div>
-                        <div className="small muted">Привязан {fmtDateTime(link.createdAt)}</div>
+                        <div className="small muted">{d.linkedAt} {fmtDateTime(link.createdAt, locale)}</div>
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        {link.isActive ? <Badge tone="success">Активен</Badge> : <Badge tone="neutral">Не активен</Badge>}
+                        {link.isActive ? <Badge tone="success">{d.active}</Badge> : <Badge tone="neutral">{d.inactive}</Badge>}
                         <form action={unlinkTelegramAction}>
                           <input type="hidden" name="linkId" value={link.id} />
                           <input type="hidden" name="userId" value={u.id} />
                           <input type="hidden" name="back" value="/settings" />
-                          <button className="btn btn-sm btn-ghost">Отвязать</button>
+                          <button className="btn btn-sm btn-ghost">{d.unlink}</button>
                         </form>
                       </div>
                     </div>
@@ -251,61 +248,53 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               </>
             ) : (
               <p className="small muted">
-                Привяжите Telegram, чтобы работать с ботом{owner ? ", получать сводку и предупреждения о низком остатке" : ""}.
+                {d.linkLead}{owner ? d.linkOwnerSuffix : ""}.
               </p>
             )}
 
             {linkCode ? (
               <div className="notice" style={{ marginTop: 12, display: "block" }}>
-                <div>
-                  Отправьте боту команду <code style={{ fontWeight: 700 }}>/start {linkCode}</code>.
-                  Код действует 15 минут и подходит только для вашего аккаунта.
-                </div>
+                <div>{d.linkHint.replace("{code}", linkCode)}</div>
                 {deepLink ? (
                   <div style={{ marginTop: 10 }}>
                     <a className="btn btn-sm btn-primary" href={deepLink} target="_blank" rel="noreferrer">
-                      <Icon name="send" size={15} /> Открыть бота и привязать
+                      <Icon name="send" size={15} /> {d.openBotLink}
                     </a>
                   </div>
                 ) : null}
               </div>
             ) : null}
             <form action={linkTelegramAction} style={{ marginTop: 12 }}>
-              <button className="btn btn-soft"><Icon name="link" size={15} /> {myLinks.length > 0 ? "Привязать ещё Telegram" : "Привязать Telegram"}</button>
+              <button className="btn btn-soft"><Icon name="link" size={15} /> {myLinks.length > 0 ? d.linkMoreBtn : d.linkBtn}</button>
             </form>
             {!botUrl() ? (
-              <p className="small muted" style={{ marginTop: 10 }}>
-                Чтобы появилась кнопка перехода, задайте NEXT_PUBLIC_BOT_URL в .env и пересоберите проект.
-              </p>
+              <p className="small muted" style={{ marginTop: 10 }}>{d.noBotEnv}</p>
             ) : null}
           </section>
 
           {owner ? (
             <section className="card card-pad">
-              <div className="section-title" style={{ margin: "0 0 10px" }}><h2>Аккаунты сотрудников</h2></div>
-              <p className="small muted">
-                Один Telegram может работать с несколькими аккаунтами в разных компаниях.
-                Отвязать сотрудника можно в разделе «Сотрудники».
-              </p>
+              <div className="section-title" style={{ margin: "0 0 10px" }}><h2>{d.accountsTitle}</h2></div>
+              <p className="small muted">{d.accountsText}</p>
               <div style={{ marginTop: 12 }}>
-                <a className="btn btn-soft" href="/staff"><Icon name="users" size={15} /> Открыть сотрудников</a>
+                <a className="btn btn-soft" href="/staff"><Icon name="users" size={15} /> {d.openStaff}</a>
               </div>
             </section>
           ) : null}
 
           <section className="card card-pad">
-            <div className="section-title" style={{ margin: "0 0 10px" }}><h2>Категории склада</h2></div>
+            <div className="section-title" style={{ margin: "0 0 10px" }}><h2>{d.categoriesTitle}</h2></div>
             <div className="chips">
-              {categories.length === 0 ? <span className="small muted">Категорий пока нет.</span> : categories.map((c) => <span key={c} className="chip plain">{c}</span>)}
+              {categories.length === 0 ? <span className="small muted">{d.noCategories}</span> : categories.map((cat) => <span key={cat} className="chip plain">{cat}</span>)}
             </div>
-            <p className="small muted" style={{ marginTop: 12 }}>Категория задаётся при добавлении или редактировании товара.</p>
+            <p className="small muted" style={{ marginTop: 12 }}>{d.categoriesHint}</p>
           </section>
 
           <section className="card card-pad">
-            <div className="section-title" style={{ margin: "0 0 10px" }}><h2>Telegram</h2></div>
-            <p className="small muted">Сотрудники работают через бота. Вход — только по приглашению владельца, роль проверяется на каждое действие.</p>
+            <div className="section-title" style={{ margin: "0 0 10px" }}><h2>{d.telegramTitle}</h2></div>
+            <p className="small muted">{d.telegramText}</p>
             <div style={{ marginTop: 12 }}>
-              <a className="btn btn-soft" href={botUrl() || "/help"}><Icon name="send" size={15} /> Открыть бота</a>
+              <a className="btn btn-soft" href={botUrl() || "/help"}><Icon name="send" size={15} /> {d.openBot}</a>
             </div>
           </section>
         </div>

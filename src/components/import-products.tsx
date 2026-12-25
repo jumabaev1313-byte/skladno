@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { importProductsAction, type ImportOutcome } from "@/app/actions";
 import { normalizeBarcode } from "@/lib/products";
+import { dict, type Locale } from "@/lib/i18n";
+import { localizeMessage } from "@/lib/messages";
 import { Icon } from "./icon";
 import { Badge, Notice } from "./ui";
 
@@ -111,7 +113,8 @@ function parseCsv(text: string): string[][] {
   return rows.filter((r) => r.some((c) => String(c).trim() !== ""));
 }
 
-export function ImportProducts({ existingNames }: { existingNames: string[] }) {
+export function ImportProducts({ existingNames, locale = "ru" }: { existingNames: string[]; locale?: Locale }) {
+  const d = dict[locale].importProducts;
   const existing = useMemo(() => new Set(existingNames.map((n) => n.trim().toLowerCase())), [existingNames]);
   const [fileName, setFileName] = useState("");
   const [data, setData] = useState<Rows | null>(null);
@@ -129,9 +132,9 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
 
   const labels = useMemo(() => {
     if (!data) return [] as string[];
-    if (!hasHeader) return Array.from({ length: columnCount }, (_, i) => `Колонка ${i + 1}`);
-    return Array.from({ length: columnCount }, (_, i) => String(data[0]?.[i] ?? "").trim() || `Колонка ${i + 1}`);
-  }, [data, hasHeader, columnCount]);
+    if (!hasHeader) return Array.from({ length: columnCount }, (_, i) => `${d.column} ${i + 1}`);
+    return Array.from({ length: columnCount }, (_, i) => String(data[0]?.[i] ?? "").trim() || `${d.column} ${i + 1}`);
+  }, [data, hasHeader, columnCount, d.column]);
 
   const body = useMemo(() => (data ? data.slice(hasHeader ? 1 : 0) : []), [data, hasHeader]);
 
@@ -149,22 +152,22 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
       const errors: string[] = [];
       const key = name.toLowerCase();
 
-      if (!name) errors.push("нет названия");
-      else if (name.length > 120) errors.push("название длиннее 120 символов");
-      else if (seen.has(key)) errors.push("дубликат названия в файле");
-      else if (existing.has(key)) errors.push("такой товар уже есть в базе");
+      if (!name) errors.push(d.errors.noName);
+      else if (name.length > 120) errors.push(d.errors.longName);
+      else if (seen.has(key)) errors.push(d.errors.duplicateName);
+      else if (existing.has(key)) errors.push(d.errors.existingName);
       if (name) seen.add(key);
 
-      if (columns.stock !== NONE && (!Number.isSafeInteger(stock) || stock < 0)) errors.push("остаток — целое число от 0");
-      if (columns.minStock !== NONE && (!Number.isSafeInteger(minStock) || minStock < 0)) errors.push("минимум — целое число от 0");
-      if (columns.price !== NONE && (!Number.isSafeInteger(purchasePrice) || purchasePrice < 0)) errors.push("цена — целое число от 0");
-      if (barcode.length > 64) errors.push("штрихкод длиннее 64 символов");
-      else if (barcode && seenBarcode.has(barcode)) errors.push("дубликат штрихкода в файле");
+      if (columns.stock !== NONE && (!Number.isSafeInteger(stock) || stock < 0)) errors.push(d.errors.stockInt);
+      if (columns.minStock !== NONE && (!Number.isSafeInteger(minStock) || minStock < 0)) errors.push(d.errors.minInt);
+      if (columns.price !== NONE && (!Number.isSafeInteger(purchasePrice) || purchasePrice < 0)) errors.push(d.errors.priceInt);
+      if (barcode.length > 64) errors.push(d.errors.longBarcode);
+      else if (barcode && seenBarcode.has(barcode)) errors.push(d.errors.duplicateBarcode);
       if (barcode) seenBarcode.add(barcode);
 
       return { line, name, stock, minStock, purchasePrice, barcode, errors };
     });
-  }, [data, body, columns, hasHeader, existing]);
+  }, [data, body, columns, hasHeader, existing, d]);
 
   const valid = parsed.filter((r) => r.errors.length === 0);
   const invalid = parsed.filter((r) => r.errors.length > 0);
@@ -183,16 +186,16 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
         const mod = await import("read-excel-file");
         rows = (await mod.default(file)) as Rows;
       } else {
-        setFileError("Поддерживаются .xlsx и .csv. Старый формат .xls сохраните как .xlsx или .csv.");
+        setFileError(d.errors.badFormat);
         return;
       }
-      if (rows.length === 0) { setFileError("В файле нет строк с данными."); return; }
+      if (rows.length === 0) { setFileError(d.errors.emptyFile); return; }
       setFileName(file.name);
       setHasHeader(true);
       setColumns(detect(rows[0]));
       setData(rows);
     } catch {
-      setFileError("Не получилось прочитать файл. Проверьте, что это Excel (.xlsx) или CSV и он не защищён паролем.");
+      setFileError(d.errors.readError);
     } finally {
       setBusy(false);
     }
@@ -236,15 +239,12 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
         <div style={{ display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
           <span className="step-num">1</span>
           <div style={{ flex: 1, minWidth: 220 }}>
-            <h2 style={{ fontSize: 16 }}>Выберите файл</h2>
-            <p className="small muted" style={{ marginTop: 4 }}>
-              Excel (.xlsx) или CSV. В таблице нужны колонки с названием, остатком, минимумом и ценой —
-              порядок любой, лишние колонки можно не выбирать. Штрихкод необязателен.
-            </p>
+            <h2 style={{ fontSize: 16 }}>{d.step1}</h2>
+            <p className="small muted" style={{ marginTop: 4 }}>{d.step1Text}</p>
             <div className="filters" style={{ marginTop: 14 }}>
               <label className="btn btn-primary" style={{ cursor: "pointer" }}>
                 <Icon name="download" size={16} />
-                {busy ? "Читаем файл…" : data ? "Выбрать другой файл" : "Выбрать файл"}
+                {busy ? d.reading : data ? d.chooseAnother : d.chooseFile}
                 <input
                   type="file"
                   accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -253,7 +253,7 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
                 />
               </label>
               <button type="button" className="btn" onClick={downloadTemplate}>
-                <Icon name="download" size={16} /> Скачать шаблон
+                <Icon name="download" size={16} /> {d.downloadTemplate}
               </button>
               {fileName ? <Badge tone="info">{fileName}</Badge> : null}
             </div>
@@ -267,51 +267,49 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
           <div style={{ display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
             <span className="step-num">2</span>
             <div style={{ flex: 1, minWidth: 220 }}>
-              <h2 style={{ fontSize: 16 }}>Укажите колонки</h2>
-              <p className="small muted" style={{ marginTop: 4 }}>
-                Мы попробовали определить колонки автоматически. Проверьте и поправьте, если нужно.
-              </p>
+              <h2 style={{ fontSize: 16 }}>{d.step2}</h2>
+              <p className="small muted" style={{ marginTop: 4 }}>{d.step2Text}</p>
               <label className="check-line" style={{ marginTop: 12 }}>
                 <input type="checkbox" checked={hasHeader} onChange={(e) => setHasHeader(e.target.checked)} />
-                Первая строка — заголовки
+                {d.hasHeader}
               </label>
               <div className="form-row" style={{ marginTop: 14 }}>
                 <div className="field">
-                  <label>Название *</label>
+                  <label>{d.nameLabel}</label>
                   <select className="select" value={columns.name} onChange={(e) => setColumns({ ...columns, name: Number(e.target.value) })}>
-                    <option value={NONE}>— не выбрано —</option>
+                    <option value={NONE}>{d.noneName}</option>
                     {labels.map((label, i) => <option key={i} value={i}>{label}</option>)}
                   </select>
                 </div>
                 <div className="field">
-                  <label>Остаток</label>
+                  <label>{d.stockLabel}</label>
                   <select className="select" value={columns.stock} onChange={(e) => setColumns({ ...columns, stock: Number(e.target.value) })}>
-                    <option value={NONE}>— нет, остаток 0 —</option>
+                    <option value={NONE}>{d.noneStock}</option>
                     {labels.map((label, i) => <option key={i} value={i}>{label}</option>)}
                   </select>
                 </div>
               </div>
               <div className="form-row" style={{ marginTop: 12 }}>
                 <div className="field">
-                  <label>Минимум</label>
+                  <label>{d.minLabel}</label>
                   <select className="select" value={columns.minStock} onChange={(e) => setColumns({ ...columns, minStock: Number(e.target.value) })}>
-                    <option value={NONE}>— нет, минимум 0 —</option>
+                    <option value={NONE}>{d.noneMin}</option>
                     {labels.map((label, i) => <option key={i} value={i}>{label}</option>)}
                   </select>
                 </div>
                 <div className="field">
-                  <label>Закупочная цена, сум</label>
+                  <label>{d.priceLabel}</label>
                   <select className="select" value={columns.price} onChange={(e) => setColumns({ ...columns, price: Number(e.target.value) })}>
-                    <option value={NONE}>— нет, цена не указана —</option>
+                    <option value={NONE}>{d.nonePrice}</option>
                     {labels.map((label, i) => <option key={i} value={i}>{label}</option>)}
                   </select>
                 </div>
               </div>
               <div className="form-row" style={{ marginTop: 12 }}>
                 <div className="field">
-                  <label>Штрихкод</label>
+                  <label>{d.barcodeLabel}</label>
                   <select className="select" value={columns.barcode} onChange={(e) => setColumns({ ...columns, barcode: Number(e.target.value) })}>
-                    <option value={NONE}>— нет штрихкода —</option>
+                    <option value={NONE}>{d.noneBarcode}</option>
                     {labels.map((label, i) => <option key={i} value={i}>{label}</option>)}
                   </select>
                 </div>
@@ -327,38 +325,36 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <span className="step-num">3</span>
-                <h2>Проверьте данные</h2>
+                <h2>{d.step3}</h2>
               </div>
-              <p>Сначала исправьте ошибки в файле. Строки без ошибок можно импортировать сразу.</p>
+              <p>{d.step3Text}</p>
             </div>
             <div className="right">
-              <button type="button" className="btn btn-ghost btn-sm" onClick={reset}>Сбросить</button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={reset}>{d.reset}</button>
             </div>
           </div>
 
           <div className="card-body">
             <div className="chips" style={{ marginBottom: 12 }}>
-              <span className="chip plain">Всего строк: <b>{parsed.length}</b></span>
-              <span className="chip plain">Готово: <b className="qty-in">{valid.length}</b></span>
-              <span className="chip plain">С ошибками: <b className="qty-out">{invalid.length}</b></span>
+              <span className="chip plain">{d.totalRows} <b>{parsed.length}</b></span>
+              <span className="chip plain">{d.ready}: <b className="qty-in">{valid.length}</b></span>
+              <span className="chip plain">{d.withErrors} <b className="qty-out">{invalid.length}</b></span>
             </div>
 
-            {tooMany ? <Notice tone="warn">За один раз можно импортировать не больше {LIMIT} товаров. Разделите файл на части.</Notice> : null}
-            {!tooMany && invalid.length > 0 ? (
-              <Notice tone="warn">Строки с ошибками не попадут в импорт. Их можно исправить в файле и загрузить заново.</Notice>
-            ) : null}
+            {tooMany ? <Notice tone="warn">{d.tooMany.replace("{limit}", String(LIMIT))}</Notice> : null}
+            {!tooMany && invalid.length > 0 ? <Notice tone="warn">{d.invalidNotice}</Notice> : null}
 
             <div className="table-wrap" style={{ marginTop: 12, border: "1px solid var(--line)", borderRadius: 12 }}>
               <table className="compact">
                 <thead>
                   <tr>
-                    <th>Строка</th>
-                    <th>Название</th>
-                    <th className="right">Остаток</th>
-                    <th className="right">Минимум</th>
-                    <th className="right">Цена</th>
-                    <th>Штрихкод</th>
-                    <th>Статус</th>
+                    <th>{d.thLine}</th>
+                    <th>{d.thName}</th>
+                    <th className="right">{d.thStock}</th>
+                    <th className="right">{d.thMin}</th>
+                    <th className="right">{d.thPrice}</th>
+                    <th>{d.thBarcode}</th>
+                    <th>{d.thStatus}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -372,7 +368,7 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
                       <td className="muted num">{r.barcode || "—"}</td>
                       <td>
                         {r.errors.length === 0 ? (
-                          <Badge tone="success"><span className="dot" />Готово</Badge>
+                          <Badge tone="success"><span className="dot" />{d.ready}</Badge>
                         ) : (
                           <span className="small" style={{ color: "var(--red)" }}>{r.errors.join("; ")}</span>
                         )}
@@ -382,19 +378,23 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
                 </tbody>
               </table>
             </div>
-            {parsed.length > 100 ? <p className="small muted" style={{ marginTop: 8 }}>Показаны первые 100 строк из {parsed.length}.</p> : null}
+            {parsed.length > 100 ? <p className="small muted" style={{ marginTop: 8 }}>{d.shownFirst.replace("{count}", String(parsed.length))}</p> : null}
 
             <div className="notice" style={{ marginTop: 14 }}>
               <Icon name="alert" size={16} className="ico" />
-              <div>Остаток из файла станет приходом с пометкой «Импорт из Excel». Поэтому история и правило «остаток = приходы − расходы» сохранятся.</div>
+              <div>{d.notice}</div>
             </div>
 
             <div style={{ marginTop: 14, display: "flex", gap: 10, flexWrap: "wrap" }}>
               <button type="button" className="btn btn-primary btn-lg" onClick={submit} disabled={pending || valid.length === 0 || tooMany}>
                 <Icon name="download" size={17} />
-                {pending ? "Импортируем…" : `Импортировать ${valid.length} ${valid.length === 1 ? "товар" : "товаров"}`}
+                {pending
+                  ? d.importing
+                  : d.importButton
+                      .replace("{count}", String(valid.length))
+                      .replace("{word}", valid.length === 1 ? d.productOne : locale === "uz" ? d.productMany : d.productFew)}
               </button>
-              <Link href="/products" className="btn btn-lg">Отмена</Link>
+              <Link href="/products" className="btn btn-lg">{d.cancel}</Link>
             </div>
           </div>
         </section>
@@ -402,7 +402,7 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
 
       {data && !nameReady ? (
         <section className="card card-pad">
-          <Notice tone="warn">Выберите колонку с названием товара — без неё импорт невозможен.</Notice>
+          <Notice tone="warn">{d.noNameNotice}</Notice>
         </section>
       ) : null}
 
@@ -411,21 +411,23 @@ export function ImportProducts({ existingNames }: { existingNames: string[] }) {
           <div style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>
             <span className="list-ico in"><Icon name="check" size={18} /></span>
             <div style={{ flex: 1 }}>
-              <h2 style={{ fontSize: 16 }}>Импорт завершён</h2>
+              <h2 style={{ fontSize: 16 }}>{d.doneTitle}</h2>
               <p className="small muted" style={{ marginTop: 4 }}>
-                Добавлено товаров: <b>{result.created}</b>. Начальный остаток записан приходом у <b>{result.stocked}</b> позиций.
+                {d.doneText.replace("{created}", String(result.created)).replace("{stocked}", String(result.stocked))}
               </p>
               {result.errors.length > 0 ? (
                 <>
-                  <p className="small" style={{ marginTop: 10, color: "var(--red)" }}>Не импортировано: {result.errors.length}</p>
+                  <p className="small" style={{ marginTop: 10, color: "var(--red)" }}>{d.notImported.replace("{count}", String(result.errors.length))}</p>
                   <ul className="small" style={{ margin: "8px 0 0", paddingLeft: 18, color: "var(--red)" }}>
-                    {result.errors.slice(0, 20).map((e, i) => <li key={i}>Строка {e.row}: {e.message}</li>)}
+                    {result.errors.slice(0, 20).map((e, i) => (
+                      <li key={i}>{d.errorRow.replace("{row}", String(e.row)).replace("{message}", localizeMessage(e.message, locale))}</li>
+                    ))}
                   </ul>
                 </>
               ) : null}
               <div style={{ marginTop: 14, display: "flex", gap: 10, flexWrap: "wrap" }}>
-                <Link href="/products" className="btn btn-primary">Открыть товары</Link>
-                <button type="button" className="btn" onClick={reset}>Импортировать ещё</button>
+                <Link href="/products" className="btn btn-primary">{d.openProducts}</Link>
+                <button type="button" className="btn" onClick={reset}>{d.importMore}</button>
               </div>
             </div>
           </div>

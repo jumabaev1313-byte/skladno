@@ -6,7 +6,9 @@ import { setOrderStatusAction, updateOrderAction, deleteReservationAction, upser
 import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
 import { Empty, Notice, PageHead, StatusBadge } from "@/components/ui";
-import { STATUS_LABEL, STATUS_TONE, fmtDate, fmtDateTime, movesWord, pos, toDateInput } from "@/lib/format";
+import { STATUS_TONE, fmtDate, fmtDateTime, pluralWord, toDateInput } from "@/lib/format";
+import { dict } from "@/lib/i18n";
+import { getLocale } from "@/lib/locale";
 import { getAvailableStockMap } from "@/lib/reservations";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +16,11 @@ export const dynamic = "force-dynamic";
 export default async function OrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
   const { id } = await params;
   const u = await need();
+  const locale = await getLocale();
+  const d = dict[locale].order;
+  const c = dict[locale].common;
+  const statusLabel = (s: string) => c.statusLabel[s as keyof typeof c.statusLabel] ?? s;
+  const statusIcon = (s: string) => s === "done" ? "check" : s === "canceled" ? "x" : s === "in_work" ? "clock" : "tag";
   const order = await prisma.order.findFirst({
     where: { id, companyId: u.companyId },
     include: {
@@ -47,7 +54,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
     cur.count += 1;
     byProduct.set(key, cur);
   }
-  const materials = [...byProduct.values()].sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  const materials = [...byProduct.values()].sort((a, b) => a.name.localeCompare(b.name, locale));
   const canEdit = u.role === "owner" || u.role === "manager";
 
   const StatusBtn = ({ status, children, primary }: { status: string; children: React.ReactNode; primary?: boolean }) => (
@@ -62,58 +69,56 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
     <>
       <div style={{ marginBottom: 8 }}>
         <Link href="/orders" className="small muted" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <Icon name="chevronRight" size={14} style={{ transform: "rotate(180deg)" }} /> Заказы
+          <Icon name="chevronRight" size={14} style={{ transform: "rotate(180deg)" }} /> {d.back}
         </Link>
       </div>
       <PageHead
-        title={`Заказ № ${order.number}`}
-        subtitle={<>{order.clientName} · принят {fmtDate(order.createdAt)}{order.dueDate ? ` · срок ${fmtDate(order.dueDate)}` : ""}</>}
+        title={`${d.titlePrefix} ${order.number}`}
+        subtitle={<>{order.clientName} · {d.accepted} {fmtDate(order.createdAt, locale)}{order.dueDate ? ` · ${d.due} ${fmtDate(order.dueDate, locale)}` : ""}</>}
       >
-        <StatusBadge tone={STATUS_TONE[order.status]} label={STATUS_LABEL[order.status] ?? order.status} icon={order.status === "done" ? "check" : order.status === "canceled" ? "x" : order.status === "in_work" ? "clock" : "tag"} />
+        <StatusBadge tone={STATUS_TONE[order.status]} label={statusLabel(order.status)} icon={statusIcon(order.status)} />
       </PageHead>
 
-      <Flash sp={searchParams} />
+      <Flash sp={searchParams} locale={locale} />
 
       {canEdit ? (
         <div className="card card-pad" style={{ marginBottom: 16 }}>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <span className="small muted" style={{ marginRight: 4 }}>Действия:</span>
-            {order.status === "in_work" && <StatusBtn status="ready" primary>Отметить готовым</StatusBtn>}
-            {order.status === "ready" && <StatusBtn status="shipped" primary>Отгружен</StatusBtn>}
-            {order.status === "ready" && <StatusBtn status="in_work">Вернуть в работу</StatusBtn>}
-            {order.status === "shipped" && <StatusBtn status="in_work">Вернуть в работу</StatusBtn>}
-            {order.status === "cancelled" && <StatusBtn status="in_work" primary>Открыть заново</StatusBtn>}
-            {(order.status === "in_work" || order.status === "ready") && <StatusBtn status="cancelled">Отменить заказ</StatusBtn>}
-            <a href="#edit-order" className="btn btn-sm btn-ghost">Редактировать</a>
+            <span className="small muted" style={{ marginRight: 4 }}>{d.actionsLabel}</span>
+            {order.status === "in_work" && <StatusBtn status="ready" primary>{d.markReady}</StatusBtn>}
+            {order.status === "ready" && <StatusBtn status="shipped" primary>{d.shipped}</StatusBtn>}
+            {order.status === "ready" && <StatusBtn status="in_work">{d.returnToWork}</StatusBtn>}
+            {order.status === "shipped" && <StatusBtn status="in_work">{d.returnToWork}</StatusBtn>}
+            {order.status === "cancelled" && <StatusBtn status="in_work" primary>{d.reopen}</StatusBtn>}
+            {(order.status === "in_work" || order.status === "ready") && <StatusBtn status="cancelled">{d.cancelOrder}</StatusBtn>}
+            <a href="#edit-order" className="btn btn-sm btn-ghost">{d.edit}</a>
           </div>
-          <p className="small muted" style={{ marginTop: 10 }}>
-            После отгрузки заказ исчезнет из списка списания в боте, но останется в истории и отчётах.
-          </p>
+          <p className="small muted" style={{ marginTop: 10 }}>{d.afterShipNotice}</p>
         </div>
       ) : null}
 
       {canEdit ? (
         <details className="panel" id="edit-order" style={{ marginBottom: 16 }}>
-          <summary><Icon name="settings" size={16} /> <span className="chev">▶</span> Редактировать заказ</summary>
+          <summary><Icon name="settings" size={16} /> <span className="chev">▶</span> {d.editTitle}</summary>
           <div className="panel-body">
             <form action={updateOrderAction} className="form">
               <input type="hidden" name="orderId" value={order.id} />
               <div className="form-row three">
                 <div className="field">
-                  <label>Номер заказа *</label>
+                  <label>{d.numberLabel}</label>
                   <input className="input" name="number" defaultValue={order.number} required />
                 </div>
                 <div className="field">
-                  <label>Клиент *</label>
+                  <label>{d.clientLabel}</label>
                   <input className="input" name="clientName" defaultValue={order.clientName} required />
                 </div>
                 <div className="field">
-                  <label>Срок готовности</label>
+                  <label>{d.dueLabel}</label>
                   <input className="input" name="dueDate" type="date" defaultValue={toDateInput(order.dueDate)} />
                 </div>
               </div>
-              <Notice icon="alert">Номер заказа должен быть уникальным. Изменения не влияют на уже списанные материалы.</Notice>
-              <div><button className="btn btn-soft" type="submit">Сохранить заказ</button></div>
+              <Notice icon="alert">{d.notice}</Notice>
+              <div><button className="btn btn-soft" type="submit">{d.save}</button></div>
             </form>
           </div>
         </details>
@@ -124,16 +129,16 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <section className="card">
             <div className="card-head">
               <div>
-                <h2>Расход материалов</h2>
-                <p>{materials.length ? `${pos(materials.length)} · ${movesWord(order.movements.length)}` : "На этот заказ ещё ничего не списывали."}</p>
+                <h2>{d.materialsTitle}</h2>
+                <p>{materials.length ? `${pluralWord(materials.length, c.words.positions, locale)} · ${pluralWord(order.movements.length, c.words.moves, locale)}` : d.materialsLead}</p>
               </div>
             </div>
             {materials.length === 0 ? (
-              <Empty title="Материалы не списаны" text="Сотрудник может списать материалы на заказ из бота или через «Новую операцию»." icon="box" />
+              <Empty title={d.emptyMaterialsTitle} text={d.emptyMaterialsText} icon="box" />
             ) : (
               <div className="table-wrap">
                 <table className="compact">
-                  <thead><tr><th>Материал</th><th>Код</th><th className="right">Количество</th><th className="right">Списаний</th></tr></thead>
+                  <thead><tr><th>{d.thMaterial}</th><th>{d.thCode}</th><th className="right">{d.thQty}</th><th className="right">{d.thIssues}</th></tr></thead>
                   <tbody>
                     {materials.map((m) => (
                       <tr key={m.id}>
@@ -152,16 +157,16 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <section className="card">
             <div className="card-head">
               <div>
-                <h2>Позиции и резерв</h2>
-                <p>Свободно = остаток минус резервы активных заказов / Bo'sh = qoldiq − rezerv.</p>
+                <h2>{d.positionsTitle}</h2>
+                <p>{d.positionsLead}</p>
               </div>
             </div>
             {items.length === 0 ? (
-              <div className="card-body"><span className="small muted">Позиций пока нет. Добавьте товар и резерв ниже.</span></div>
+              <div className="card-body"><span className="small muted">{d.noItems}</span></div>
             ) : (
               <div className="table-wrap">
                 <table className="compact">
-                  <thead><tr><th>Товар</th><th className="right">План</th><th className="right">Резерв</th><th className="right">Свободно</th><th></th></tr></thead>
+                  <thead><tr><th>{d.thProduct}</th><th className="right">{d.thPlan}</th><th className="right">{d.thReserve}</th><th className="right">{d.thFree}</th><th></th></tr></thead>
                   <tbody>
                     {items.map((item) => {
                       const reserved = reservedByProduct.get(item.productId)?.quantity ?? 0;
@@ -178,7 +183,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                               <form action={deleteReservationAction}>
                                 <input type="hidden" name="id" value={reservedByProduct.get(item.productId)!.id} />
                                 <input type="hidden" name="back" value={`/orders/${order.id}`} />
-                                <button className="btn btn-sm">Снять резерв</button>
+                                <button className="btn btn-sm">{d.releaseReserve}</button>
                               </form>
                             ) : null}
                           </td>
@@ -196,36 +201,36 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                   <input type="hidden" name="back" value={`/orders/${order.id}`} />
                   <div className="form-row three">
                     <div className="field">
-                      <label>Товар / Mahsulot *</label>
+                      <label>{d.productLabel}</label>
                       <select className="select" name="productId" required defaultValue="">
-                        <option value="" disabled>Выберите товар</option>
+                        <option value="" disabled>{d.selectProduct}</option>
                         {products.map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.name} — свободно {availableMap.get(p.id)?.available ?? (p.stock?.quantity ?? 0)}
+                            {p.name} — {d.freeLabel} {availableMap.get(p.id)?.available ?? (p.stock?.quantity ?? 0)}
                           </option>
                         ))}
                       </select>
                     </div>
                     <div className="field">
-                      <label>Количество в позиции *</label>
+                      <label>{d.qtyLabel}</label>
                       <input className="input" name="quantity" type="number" min="1" step="1" required />
                     </div>
                     <div className="field">
-                      <label>Резерв / Rezerv</label>
-                      <input className="input" name="reserveQuantity" type="number" min="1" step="1" placeholder="по умолчанию = количеству" />
+                      <label>{d.reserveLabel}</label>
+                      <input className="input" name="reserveQuantity" type="number" min="1" step="1" placeholder={d.reservePlaceholder} />
                     </div>
                   </div>
-                  <Notice icon="alert">Нельзя зарезервировать больше свободного остатка. Отмена заказа снимает резерв.</Notice>
-                  <div><button className="btn btn-soft" type="submit">Сохранить позицию и резерв</button></div>
+                  <Notice icon="alert">{d.noticeReserve}</Notice>
+                  <div><button className="btn btn-soft" type="submit">{d.savePosition}</button></div>
                 </form>
               </div>
             ) : null}
           </section>
 
           <section className="card">
-            <div className="card-head"><div><h2>Последние события</h2><p>Каждое действие — с именем сотрудника и временем.</p></div></div>
+            <div className="card-head"><div><h2>{d.recentTitle}</h2><p>{d.recentLead}</p></div></div>
             {order.movements.length === 0 ? (
-              <div className="card-body"><span className="small muted">Событий пока нет.</span></div>
+              <div className="card-body"><span className="small muted">{d.noEvents}</span></div>
             ) : (
               <div className="card-body">
                 <div className="timeline">
@@ -234,9 +239,9 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                       <span className={`timeline-dot${m.type === "IN" ? " gray" : ""}`} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div className="small">
-                          <b>{m.user.name}</b> {m.type === "OUT" ? "списал" : "принял"} {m.quantity} {m.product.unit} — {m.product.name}
+                          <b>{m.user.name}</b> {m.type === "OUT" ? d.issuedVerb : d.receivedVerb} {m.quantity} {m.product.unit} — {m.product.name}
                         </div>
-                        <div className="small muted">{fmtDateTime(m.createdAt)}{m.note ? ` · ${m.note}` : ""}</div>
+                        <div className="small muted">{fmtDateTime(m.createdAt, locale)}{m.note ? ` · ${m.note}` : ""}</div>
                       </div>
                     </div>
                   ))}
@@ -248,23 +253,23 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
 
         <div className="grid">
           <section className="card card-pad">
-            <div className="section-title" style={{ margin: "0 0 14px" }}><h2>Карточка заказа</h2></div>
+            <div className="section-title" style={{ margin: "0 0 14px" }}><h2>{d.cardTitle}</h2></div>
             <dl className="kv">
-              <dt>Номер</dt><dd>{order.number}</dd>
-              <dt>Клиент</dt><dd>{order.clientName}</dd>
-              <dt>Статус</dt><dd><StatusBadge tone={STATUS_TONE[order.status]} label={STATUS_LABEL[order.status] ?? order.status} icon={order.status === "done" ? "check" : order.status === "canceled" ? "x" : order.status === "in_work" ? "clock" : "tag"} /></dd>
-              <dt>Принят</dt><dd>{fmtDate(order.createdAt)}</dd>
-              <dt>Срок</dt><dd>{order.dueDate ? fmtDate(order.dueDate) : "—"}</dd>
-              <dt>Позиций</dt><dd>{materials.length}</dd>
-              <dt>Движений</dt><dd>{order.movements.length}</dd>
+              <dt>{d.dtNumber}</dt><dd>{order.number}</dd>
+              <dt>{d.dtClient}</dt><dd>{order.clientName}</dd>
+              <dt>{d.dtStatus}</dt><dd><StatusBadge tone={STATUS_TONE[order.status]} label={statusLabel(order.status)} icon={statusIcon(order.status)} /></dd>
+              <dt>{d.dtAccepted}</dt><dd>{fmtDate(order.createdAt, locale)}</dd>
+              <dt>{d.dtDue}</dt><dd>{order.dueDate ? fmtDate(order.dueDate, locale) : "—"}</dd>
+              <dt>{d.dtPositions}</dt><dd>{materials.length}</dd>
+              <dt>{d.dtMoves}</dt><dd>{order.movements.length}</dd>
             </dl>
           </section>
 
           <section className="card card-pad">
-            <div className="section-title" style={{ margin: "0 0 10px" }}><h2>Материалы и заказ</h2></div>
-            <p className="small muted">В карточке видно, что и сколько ушло на производство. После отгрузки заказ остаётся в истории и отчётах.</p>
+            <div className="section-title" style={{ margin: "0 0 10px" }}><h2>{d.aboutTitle}</h2></div>
+            <p className="small muted">{d.aboutText}</p>
             <div style={{ marginTop: 14 }}>
-              <Link href={`/movements?q=${encodeURIComponent(order.number)}`} className="btn btn-soft">Движения по заказу</Link>
+              <Link href={`/movements?q=${encodeURIComponent(order.number)}`} className="btn btn-soft">{d.movementsLink}</Link>
             </div>
           </section>
         </div>

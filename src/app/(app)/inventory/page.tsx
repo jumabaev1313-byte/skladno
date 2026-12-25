@@ -6,13 +6,18 @@ import { Flash, type SP } from "@/components/flash";
 import { Icon } from "@/components/icon";
 import { InventoryForm, type InventoryRow } from "@/components/inventory-form";
 import { Empty, Notice, PageHead, StatusBadge } from "@/components/ui";
-import { fmtDateTime, productsWord } from "@/lib/format";
+import { fmtDateTime, pluralWord } from "@/lib/format";
+import { dict } from "@/lib/i18n";
+import { getLocale } from "@/lib/locale";
 
 export const dynamic = "force-dynamic";
 
 export default async function InventoryPage({ searchParams }: { searchParams: SP }) {
   noStore();
   const u = await need();
+  const locale = await getLocale();
+  const d = dict[locale].inventory;
+  const c = dict[locale].common;
   const operationId = randomUUID();
   const [products, sessions] = await Promise.all([
     prisma.product.findMany({
@@ -43,41 +48,36 @@ export default async function InventoryPage({ searchParams }: { searchParams: SP
 
   return (
     <>
-      <PageHead
-        title="Инвентаризация / Inventarizatsiya"
-        subtitle="Пересчёт по факту. Разницу считает сервер от текущего остатка. / Fakt qoldig'i, farq serverda hisoblanadi."
-      />
-      <Flash sp={searchParams} />
+      <PageHead title={d.title} subtitle={d.subtitle} />
+      <Flash sp={searchParams} locale={locale} />
 
       {canEdit && rows.length > 0 ? (
         <section className="card" style={{ marginBottom: 16 }}>
           <div className="card-head">
             <div>
-              <h2>Пересчёт товаров / Tovarlarni sanash</h2>
-              <p>{productsWord(rows.length)}. Введите фактический остаток. / Fakt qoldig'ini kiriting.</p>
+              <h2>{d.countTitle}</h2>
+              <p>{pluralWord(rows.length, c.words.products, locale)}. {d.countLead}</p>
             </div>
           </div>
           <div className="card-body">
-            <InventoryForm rows={rows} operationId={operationId} startedAt={startedAt} />
+            <InventoryForm rows={rows} operationId={operationId} startedAt={startedAt} locale={locale} />
           </div>
         </section>
       ) : (
         <Notice icon="alert">
-          {canEdit
-            ? "Нет товаров в работе. / Tovarlar yo'q."
-            : "Подтвердить инвентаризацию может только владелец. История ниже. / Inventarizatsiyani faqat egasi tasdiqlaydi."}
+          {canEdit ? d.noProducts : d.ownerOnly}
         </Notice>
       )}
 
       <section className="card">
         <div className="card-head">
           <div>
-            <h2>История инвентаризаций</h2>
-            <p>Последние 20 пересчётов с разницей по каждой позиции.</p>
+            <h2>{d.historyTitle}</h2>
+            <p>{d.historyLead}</p>
           </div>
         </div>
         {sessions.length === 0 ? (
-          <Empty title="Инвентаризаций пока нет" text="После первого пересчёта здесь появится история с расхождениями." icon="layers" />
+          <Empty title={d.emptyTitle} text={d.emptyText} icon="layers" />
         ) : (
           <div className="card-body">
             {sessions.map((s) => {
@@ -86,8 +86,8 @@ export default async function InventoryPage({ searchParams }: { searchParams: SP
                 <details className="panel" key={s.id} style={{ marginBottom: 10 }}>
                   <summary>
                     <Icon name="layers" size={16} /> <span className="chev">▶</span>
-                    <span style={{ flex: 1 }}>{fmtDateTime(s.createdAt)} · {s.user.name}</span>
-                    <StatusBadge tone={changed ? "warn" : "success"} label={changed ? `Расхождения: ${changed}` : "Без расхождений"} icon={changed ? "alert" : "check"} />
+                    <span style={{ flex: 1 }}>{fmtDateTime(s.createdAt, locale)} · {s.user.name}</span>
+                    <StatusBadge tone={changed ? "warn" : "success"} label={changed ? `${d.differences} ${changed}` : d.noDifferences} icon={changed ? "alert" : "check"} />
                   </summary>
                   <div className="panel-body">
                     {s.note ? <p className="small muted">{s.note}</p> : null}
@@ -95,10 +95,10 @@ export default async function InventoryPage({ searchParams }: { searchParams: SP
                       <table className="compact">
                         <thead>
                           <tr>
-                            <th>Товар</th>
-                            <th className="right">Было</th>
-                            <th className="right">Стало</th>
-                            <th className="right">Разница</th>
+                            <th>{d.thProduct}</th>
+                            <th className="right">{d.thWas}</th>
+                            <th className="right">{d.thNow}</th>
+                            <th className="right">{d.thDiff}</th>
                           </tr>
                         </thead>
                         <tbody>

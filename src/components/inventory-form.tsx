@@ -3,23 +3,26 @@
 import { useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { applyInventoryAction } from "@/app/actions";
+import { dict, type Locale } from "@/lib/i18n";
 import { Icon } from "./icon";
 import { Notice } from "./ui";
 import { ConfirmDialog } from "./confirm-dialog";
 
-function SubmitButton({ onConfirm }: { onConfirm: () => void }) {
+function SubmitButton({ onConfirm, locale }: { onConfirm: () => void; locale: Locale }) {
   const { pending } = useFormStatus();
+  const d = dict[locale].dialog;
   return (
     <ConfirmDialog
-      title="Подтвердить инвентаризацию?"
-      description="Сервер пересчитает остатки по фактическим значениям и создаст корректирующие движения только там, где есть расхождение. / Faqat farq bo'lgan joylarda tuzatish yaratiladi."
-      confirmLabel="Подтвердить"
-      cancelLabel="Отмена"
+      title={d.inventoryTitle}
+      description={d.inventoryText}
+      confirmLabel={d.inventoryConfirm}
+      cancelLabel={d.inventoryDismiss}
+      locale={locale}
       tone="primary"
       onConfirm={onConfirm}
     >
       <button className="btn btn-primary" type="button" disabled={pending}>
-        <Icon name="check" size={18} /> {pending ? "Проводим... / Saqlanmoqda..." : "Подтвердить инвентаризацию / Tasdiqlash"}
+        <Icon name="check" size={18} /> {pending ? d.processing : d.inventorySubmit}
       </button>
     </ConfirmDialog>
   );
@@ -33,11 +36,22 @@ export type InventoryRow = {
   systemQty: number;
 };
 
-export function InventoryForm({ rows, operationId, startedAt }: { rows: InventoryRow[]; operationId: string; startedAt: string }) {
+export function InventoryForm({
+  rows,
+  operationId,
+  startedAt,
+  locale = "ru",
+}: {
+  rows: InventoryRow[];
+  operationId: string;
+  startedAt: string;
+  locale?: Locale;
+}) {
   const formRef = useRef<HTMLFormElement>(null);
   const [actual, setActual] = useState<Record<string, string>>(() =>
     Object.fromEntries(rows.map((r) => [r.productId, String(r.systemQty)])),
   );
+  const d = dict[locale].inventory.form;
 
   // Разница на экране — только подсказка. Сервер пересчитывает остатки и
   // расхождение заново; клиентские systemQty/difference в items не принимаются.
@@ -56,11 +70,11 @@ export function InventoryForm({ rows, operationId, startedAt }: { rows: Inventor
         <table className="table-cards">
           <thead>
             <tr>
-              <th>Товар / Tovar</th>
-              <th>Код / Kod</th>
-              <th className="right">На складе / Omborda</th>
-              <th className="right">Фактически / Amalda</th>
-              <th className="right">Разница / Farq</th>
+              <th>{d.thProduct}</th>
+              <th>{d.thCode}</th>
+              <th className="right">{d.thStock}</th>
+              <th className="right">{d.thActual}</th>
+              <th className="right">{d.thDiff}</th>
             </tr>
           </thead>
           <tbody>
@@ -96,16 +110,12 @@ export function InventoryForm({ rows, operationId, startedAt }: { rows: Inventor
         </table>
       </div>
       <div className="field" style={{ maxWidth: 480 }}>
-        <label>Примечание к инвентаризации / Inventarizatsiya izohi</label>
-        <input className="input" name="note" placeholder="Например, пересчёт после приёмки / Masalan, qabuldan keyin sanash" />
+        <label>{d.noteLabel}</label>
+        <input className="input" name="note" placeholder={d.notePlaceholder} />
       </div>
-      <Notice icon="alert">
-        Разница показана для проверки. При проведении сервер сам перечитает остатки и создаст корректирующие
-        движения только по товарам с расхождением. / Farq tekshirish uchun ko'rsatiladi. Tasdiqlanganda server qoldiqlarni
-        qayta o'qiydi va faqat farq bo'lgan tovarlar bo'yicha tuzatishlar yaratadi.
-      </Notice>
+      <Notice icon="alert">{d.notice}</Notice>
       <div>
-        <SubmitButton onConfirm={() => formRef.current?.requestSubmit()} />
+        <SubmitButton onConfirm={() => formRef.current?.requestSubmit()} locale={locale} />
       </div>
     </form>
   );

@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { dict, type Locale } from "@/lib/i18n";
 import { Icon } from "./icon";
 
-export function PurchaseActions({ text }: { text: string }) {
+export function PurchaseActions({ text, locale = "ru" }: { text: string; locale?: Locale }) {
   const [copied, setCopied] = useState(false);
+  const d = dict[locale].purchases.actions;
 
   async function copy() {
     try {
@@ -22,13 +24,13 @@ export function PurchaseActions({ text }: { text: string }) {
     <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
       <button type="button" className="btn btn-primary" onClick={copy}>
         <Icon name={copied ? "check" : "orders"} size={16} />
-        {copied ? "Скопировано" : "Скопировать для поставщика"}
+        {copied ? d.copied : d.copy}
       </button>
       <a className="btn" href={telegram} target="_blank" rel="noreferrer">
-        <Icon name="send" size={16} /> Отправить в Telegram
+        <Icon name="send" size={16} /> {d.telegram}
       </a>
       <a className="btn" href="/api/export/purchases">
-        <Icon name="download" size={16} /> Скачать CSV
+        <Icon name="download" size={16} /> {d.csv}
       </a>
     </div>
   );

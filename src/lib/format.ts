@@ -54,6 +54,10 @@ export function plural(n: number, forms: readonly [string, string, string]) {
   return forms[2];
 }
 
+export function pluralWord(n: number, forms: readonly [string, string, string], locale: Locale = "ru") {
+  return `${n} ${locale === "uz" ? forms[0] : plural(n, forms)}`;
+}
+
 export const pos = (n: number) => `${n} ${plural(n, ["позиция", "позиции", "позиций"])}`;
 export const ordersWord = (n: number) => `${n} ${plural(n, ["заказ", "заказа", "заказов"])}`;
 export const movesWord = (n: number) => `${n} ${plural(n, ["движение", "движения", "движений"])}`;

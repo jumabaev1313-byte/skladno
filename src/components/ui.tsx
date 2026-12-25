@@ -1,3 +1,4 @@
+import { dict, type Locale } from "@/lib/i18n";
 import { Icon, type IconName } from "./icon";
 
 export function PageHead({
@@ -67,20 +68,22 @@ export function Empty({
 }
 
 export function ErrorState({
-  title = "Не удалось загрузить данные",
+  title,
   text,
   action,
+  locale = "ru",
 }: {
   title?: string;
   text?: string;
   action?: React.ReactNode;
+  locale?: Locale;
 }) {
   return (
     <div className="state-block error" role="alert">
       <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
         <Icon name="alert" size={20} />
         <div>
-          <b style={{ display: "block", marginBottom: 4 }}>{title}</b>
+          <b style={{ display: "block", marginBottom: 4 }}>{title ?? dict[locale].common.loadError}</b>
           {text ? <div style={{ fontSize: 14 }}>{text}</div> : null}
           {action ? <div style={{ marginTop: 12 }}>{action}</div> : null}
         </div>

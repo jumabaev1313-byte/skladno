@@ -1,3 +1,5 @@
+import { sectionsRu, sectionsUz } from "./i18n-sections";
+
 export type Locale = "ru" | "uz";
 export const LOCALE_COOKIE = "ui_lang";
 
@@ -21,7 +23,7 @@ export const STATUS_LABEL_UZ: Record<string, string> = {
   cancelled: "Bekor qilingan",
 };
 
-export const dict = {
+const baseDict = {
   ru: {
     lang: "Язык",
     brandTag: "Порядок в каждом движении",
@@ -384,6 +386,11 @@ export const dict = {
       save: "Tovarni saqlash",
     },
   },
+} as const;
+
+export const dict = {
+  ru: { ...baseDict.ru, ...sectionsRu },
+  uz: { ...baseDict.uz, ...sectionsUz },
 } as const;
 
 export type Dict = (typeof dict)[Locale];

@@ -16,6 +16,7 @@ export default async function Home() {
   const u = await need();
   const locale = await getLocale();
   const d = dict[locale].dashboard;
+  const c = dict[locale].common;
   const w = (n: number, forms: readonly [string, string, string]) => (locale === "uz" ? forms[0] : plural(n, forms));
   const start = new Date();
   start.setHours(0, 0, 0, 0);
@@ -40,7 +41,7 @@ export default async function Home() {
     prisma.user.count({ where: { companyId: u.companyId, telegramLinks: { some: { isActive: true } } } }),
   ]);
 
-  const categories = new Set(products.map((p) => p.category || (locale === "uz" ? "Boshqa" : "Другое"))).size;
+  const categories = new Set(products.map((p) => p.category || d.other)).size;
   const low = lowAll.filter((p) => isLow(p.stock?.quantity ?? 0, p.minStock));
   const activeCount = await prisma.order.count({ where: { companyId: u.companyId, status: { in: ["in_work", "ready"] } } });
   const inToday = today.filter((m) => m.type === "IN").length;

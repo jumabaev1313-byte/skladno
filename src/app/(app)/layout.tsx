@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { me } from "@/lib/session";
 import { prisma } from "@/lib/db";
 import { getLocale } from "@/lib/locale";
+import { dict } from "@/lib/i18n";
 import { AppShell } from "@/components/app-shell";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +24,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <AppShell
       user={{ name: u.name, role: u.role }}
-      company={company?.name ?? "Компания"}
+      company={company?.name ?? dict[locale].common.companyFallback}
       lowCount={lowCount}
       locale={locale}
     >

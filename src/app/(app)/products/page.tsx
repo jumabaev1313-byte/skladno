@@ -74,7 +74,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <a href="#add" className="btn btn-soft"><Icon name="plus" size={18} /> {d.add}</a>
       </PageHead>
 
-      <Flash sp={searchParams} />
+      <Flash sp={searchParams} locale={locale} />
 
       <div className="chips" style={{ marginBottom: 14 }} aria-label={d.title}>
         <Link href={qs({ cat: undefined, filter: undefined })} className={`chip${!cat && !onlyLow && !showArchived ? " active" : ""}`}>
@@ -228,7 +228,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               </div>
               <div className="field">
                 <label htmlFor="unit">{d.unit}</label>
-                <input id="unit" className="input" name="unit" placeholder="шт., м, кг, компл." />
+                <input id="unit" className="input" name="unit" placeholder={locale === "uz" ? "dona, m, kg, to'plam" : "шт., м, кг, компл."} />
               </div>
               <div className="field">
                 <label htmlFor="minStock">{d.minStock}</label>
@@ -238,7 +238,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
             <div className="form-row">
               <div className="field">
                 <label htmlFor="baseUnit">{d.baseUnit}</label>
-                <input id="baseUnit" className="input" name="baseUnit" placeholder="шт., м, кг" defaultValue="шт." />
+                <input id="baseUnit" className="input" name="baseUnit" placeholder={locale === "uz" ? "dona, m, kg" : "шт., м, кг"} defaultValue={locale === "uz" ? "dona" : "шт."} />
               </div>
               <div className="field">
                 <label htmlFor="unitConversions">{d.conversions}</label>
