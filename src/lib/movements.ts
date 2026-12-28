@@ -1,15 +1,10 @@
 import { prisma } from "./db";
+import { AppError, DuplicateOperationError } from "./errors";
+import { assertBillingAllowsWrite } from "./billing";
 
-export class AppError extends Error {}
+export { AppError, DuplicateOperationError };
 
 // Повтор того же operationId с теми же параметрами: операция уже учтена.
-export class DuplicateOperationError extends Error {
-  constructor() {
-    super("Операция уже записана / Operatsiya allaqachon yozilgan");
-    this.name = "DuplicateOperationError";
-  }
-}
-
 export const ACTIVE_ORDER_STATUSES = ["in_work", "ready"] as const;
 
 export type MovementKind = "normal" | "inventory" | "reversal" | "return";
@@ -122,6 +117,8 @@ export async function recordMovement(
   knownProduct?: { id: string; name: string },
   validateOrder = true,
 ) {
+  // Срок тарифа истёк: запись движений (в т.ч. возвратов и сторно) запрещена в транзакции.
+  await assertBillingAllowsWrite(a.companyId, tx);
   const q = a.quantity;
   assertQty(q);
 
@@ -264,6 +261,7 @@ function sameInventory(a: InventoryInput, b: { items: Array<{ productId: string;
 // Инвентаризация: сервер сам перечитывает остатки и считает расхождение.
 // Клиентские systemQty/difference в items не принимаются.
 export async function applyInventory(a: InventoryInput) {
+  await assertBillingAllowsWrite(a.companyId);
   if (a.actorRole && a.actorRole !== "owner")
     throw new AppError("Подтвердить инвентаризацию может только владелец / Inventarizatsiyani faqat egasi tasdiqlaydi");
   if (a.startedAt && !Number.isNaN(a.startedAt.getTime())) {
@@ -363,6 +361,7 @@ export type CancelMovementInput = {
 
 // Отмена движения создаёт встречную запись и не удаляет историю.
 export async function cancelMovement(a: CancelMovementInput) {
+  await assertBillingAllowsWrite(a.companyId);
   return prisma.$transaction(async (tx) => {
     const original = await tx.movement.findFirst({
       where: { id: a.movementId, companyId: a.companyId },

@@ -6,6 +6,8 @@ import { Icon, type IconName } from "./icon";
 import { logoutAction } from "@/app/actions";
 import { LanguageSwitch } from "./language-switch";
 import { dict, type Dict, type Locale } from "@/lib/i18n";
+import { fmtDate } from "@/lib/format";
+import type { TariffState } from "@/lib/billing";
 
 type NavKey = keyof Dict["nav"];
 type NavItem = { href: string; key: NavKey; icon: IconName; badge?: number };
@@ -23,6 +25,7 @@ const MAIN: NavItem[] = [
 
 const FOOT: NavItem[] = [
   { href: "/settings", key: "settings", icon: "settings" },
+  { href: "/tariff", key: "tariff", icon: "tag" },
   { href: "/help", key: "help", icon: "help" },
 ];
 
@@ -36,6 +39,7 @@ const TITLES: Record<string, NavKey> = {
   "/staff": "staff",
   "/reports": "reports",
   "/settings": "settings",
+  "/tariff": "tariff",
   "/new": "new",
   "/help": "help",
 };
@@ -56,12 +60,14 @@ export function AppShell({
   company,
   lowCount = 0,
   locale = "ru",
+  billing,
 }: {
   children: React.ReactNode;
   user: { name: string; role: string };
   company: string;
   lowCount?: number;
   locale?: Locale;
+  billing?: { state: TariffState; paidUntil: string | null };
 }) {
   const pathname = usePathname();
   const d = dict[locale];
@@ -116,7 +122,7 @@ export function AppShell({
             );
           })}
           <div className="nav-sep" />
-          {FOOT.map((i) => {
+          {FOOT.filter((i) => i.href !== "/tariff" || user.role === "owner").map((i) => {
             const active = isActive(i.href, pathname);
             const label = d.nav[i.key];
             return (
@@ -160,7 +166,7 @@ export function AppShell({
                 <span>{d.exportExcel}</span>
               </a>
             )}
-            {!isDemo && (
+            {!isDemo && billing?.state !== "expired" && (
               <Link href="/new" className="btn btn-primary" title={d.newOperation}>
                 <Icon name="plus" size={16} />
                 <span>{d.newOperation}</span>
@@ -171,7 +177,40 @@ export function AppShell({
             </form>
           </div>
         </header>
-        <main className="content">{children}</main>
+        <main className="content">
+          {billing?.state === "expiring" || billing?.state === "expired" ? (
+            <div
+              className="notice warn"
+              role={billing.state === "expired" ? "alert" : "status"}
+              style={
+                billing.state === "expired"
+                  ? {
+                      marginBottom: 16,
+                      background: "var(--status-error-bg)",
+                      borderColor: "var(--status-error-border)",
+                      color: "var(--status-error-fg)",
+                    }
+                  : { marginBottom: 16 }
+              }
+            >
+              <Icon name={billing.state === "expired" ? "alert" : "clock"} size={18} className="ico" />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div>
+                  {billing.state === "expired" ? d.billing.expiredBanner : d.billing.expiringBanner}
+                  {billing.state === "expiring" && billing.paidUntil ? ` ${fmtDate(billing.paidUntil, locale)}` : ""}
+                </div>
+                {user.role === "owner" ? (
+                  <div style={{ marginTop: 8 }}>
+                    <Link href="/tariff" className="btn btn-sm">
+                      {d.billing.openTariff}
+                    </Link>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+          {children}
+        </main>
       </div>
     </div>
   );

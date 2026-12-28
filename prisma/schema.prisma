@@ -18,6 +18,10 @@ model Company {
   id            String     @id @default(cuid())
   name          String
   language      String     @default("ru")
+  // Billing: trial/start/business/pro. paidUntil = NULL means no term restrictions.
+  plan          String     @default("trial")
+  paidUntil     DateTime?
+  billingNote   String?
   morningReport Boolean    @default(true)
   reportTime    String     @default("09:00")
   lastReportAt  DateTime?
@@ -44,6 +48,7 @@ model Company {
   orderItems    OrderItem[]
   unitConversions UnitConversion[]
   backupLogs    BackupLog[]
+  planPayments  PlanPayment[]
 }
 
 model User {
@@ -324,4 +329,22 @@ model TelegramState {
   telegramId String   @id
   data       String
   updatedAt  DateTime @updatedAt
+}
+
+// Append-only journal of manual plan payments/extensions (never updated or deleted).
+model PlanPayment {
+  id          String   @id @default(cuid())
+  companyId   String
+  plan        String
+  months      Int
+  amount      Int
+  method      String
+  note        String?
+  operationId String?
+  createdBy   String
+  createdAt   DateTime @default(now())
+  company     Company  @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, operationId])
+  @@index([companyId, createdAt])
 }

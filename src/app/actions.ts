@@ -17,6 +17,12 @@ import { notifyLowStockAfterMove } from "@/lib/alerts";
 import { tooManyAttempts, registerFailedAttempt, clearAttempts } from "@/lib/ratelimit";
 import { createBindCode } from "@/lib/telegram-links";
 import { consumeLoginToken, safeRedirect } from "@/lib/login-tokens";
+import {
+  assertBillingAllowsWrite,
+  BILLING_ADMIN_ONLY_MESSAGE,
+  extendPlanManually,
+  isPlatformAdmin,
+} from "@/lib/billing";
 
 const t = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
@@ -427,6 +433,7 @@ export async function addOrderAction(f: FormData) {
   const u = await need();
   return run("/orders", async () => {
     allow(u.role, ["owner", "manager"]);
+    await assertBillingAllowsWrite(u.companyId);
     const client = t(f, "clientName");
     if (!client) throw new AppError("Укажите имя клиента");
     const number = t(f, "number") || (await nextOrderNumber(u.companyId));
@@ -450,6 +457,7 @@ export async function updateOrderAction(f: FormData) {
   const back = id ? `/orders/${id}` : "/orders";
   return run(back, async () => {
     allow(u.role, ["owner", "manager"]);
+    await assertBillingAllowsWrite(u.companyId);
     const number = t(f, "number");
     const client = t(f, "clientName");
     if (!number || !client) throw new AppError("Укажите номер заказа и клиента");
@@ -493,6 +501,7 @@ export async function setOrderStatusAction(f: FormData) {
   const id = t(f, "orderId");
   return run(`/orders/${id}`, async () => {
     allow(u.role, ["owner", "manager"]);
+    await assertBillingAllowsWrite(u.companyId);
     const status = t(f, "status");
     if (!ORDER_STATUSES.includes(status as (typeof ORDER_STATUSES)[number])) throw new AppError("Некорректный статус / Noto'g'ri status");
     const r = await prisma.order.updateMany({ where: { id, companyId: u.companyId }, data: { status } });
@@ -684,6 +693,39 @@ export async function updatePlanAction(f: FormData) {
       throw new AppError("План должен быть целым числом в сумах");
     await prisma.company.update({ where: { id: u.companyId }, data: { planInMonth: planIn, planOutMonth: planOut } });
   }, "/reports?ok=" + encodeURIComponent("План месяца сохранён"));
+}
+
+// Ручное продление тарифа: проверка прав на сервере — userId должен быть в PLATFORM_ADMIN_IDS,
+// роль внутри компании (owner/warehouse/...) не даёт права продлевать тариф.
+export async function extendCompanyPlanAction(f: FormData) {
+  const u = await need();
+  const companyId = t(f, "companyId");
+  const rawBack = t(f, "back");
+  const back = rawBack
+    ? safeBack(rawBack, "/tariff")
+    : companyId
+      ? `/tariff?company=${encodeURIComponent(companyId)}`
+      : "/tariff";
+
+  return run(
+    back,
+    async () => {
+      denyDemo(u.role);
+      if (!isPlatformAdmin(u.id)) throw new AppError(BILLING_ADMIN_ONLY_MESSAGE);
+      const operationId = safeOperationId(t(f, "operationId"));
+      await extendPlanManually({
+        actorUserId: u.id,
+        companyId,
+        plan: t(f, "plan"),
+        months: asInt(t(f, "months"), NaN),
+        amount: asMoney(t(f, "amount")),
+        method: t(f, "method"),
+        note: t(f, "note") || null,
+        operationId,
+      });
+    },
+    withQuery(back, "ok", "Тариф продлён / Tarif uzaytirildi"),
+  );
 }
 
 export type ImportRowInput = {
