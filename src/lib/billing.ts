@@ -10,7 +10,12 @@ export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const EXPIRING_WINDOW_MS = 7 * DAY_MS;
+export const TRIAL_DAYS = 14;
 export const MAX_EXTENSION_MONTHS = 120;
+
+export function trialPaidUntil(now: Date = new Date()): Date {
+  return new Date(now.getTime() + TRIAL_DAYS * DAY_MS);
+}
 
 // Платформенный админ определяется списком userId в PLATFORM_ADMIN_IDS, а не ролью в компании.
 export const PLATFORM_ADMIN_ENV = "PLATFORM_ADMIN_IDS";
@@ -288,6 +293,39 @@ export async function listVisiblePlanPayments(
     throw new AppError(BILLING_PAYMENTS_FORBIDDEN_MESSAGE);
   }
   return listCompanyPlanPayments(target);
+}
+
+export type BillingAdminCompany = {
+  id: string;
+  name: string;
+  plan: string;
+  paidUntil: Date | null;
+};
+
+/** Список компаний для формы ручного продления: только для PLATFORM_ADMIN_IDS. */
+export async function listCompaniesForBillingAdmin(
+  actorUserId: string,
+  limit = 500,
+): Promise<BillingAdminCompany[]> {
+  if (!isPlatformAdmin(actorUserId)) throw new AppError(BILLING_ADMIN_ONLY_MESSAGE);
+  try {
+    return await prisma.company.findMany({
+      select: { id: true, name: true, plan: true, paidUntil: true },
+      orderBy: { name: "asc" },
+      take: limit,
+    });
+  } catch (error) {
+    // До применения SQL-миграции колонок ещё нет — показываем список без тарифа/срока.
+    if (isMissingBillingTableError(error)) {
+      const rows = await prisma.company.findMany({
+        select: { id: true, name: true },
+        orderBy: { name: "asc" },
+        take: limit,
+      });
+      return rows.map((r) => ({ ...r, plan: "trial", paidUntil: null }));
+    }
+    throw error;
+  }
 }
 
 const PLAN_LABELS: Record<Locale, Record<PlanId, string>> = {

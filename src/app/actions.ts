@@ -22,6 +22,7 @@ import {
   BILLING_ADMIN_ONLY_MESSAGE,
   extendPlanManually,
   isPlatformAdmin,
+  trialPaidUntil,
 } from "@/lib/billing";
 
 const t = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -109,7 +110,12 @@ export async function registerAction(f: FormData) {
     if (await prisma.user.findFirst({ where: { phone: { in: phoneVariants(phone) } } }))
       throw new AppError("Этот телефон уже зарегистрирован");
     const c = await prisma.company.create({
-      data: { name: company, users: { create: { name, phone, passwordHash: await bcrypt.hash(pw, 10), role: "owner" } } },
+      data: {
+        name: company,
+        plan: "trial",
+        paidUntil: trialPaidUntil(),
+        users: { create: { name, phone, passwordHash: await bcrypt.hash(pw, 10), role: "owner" } },
+      },
       include: { users: true },
     });
     const u = c.users[0];

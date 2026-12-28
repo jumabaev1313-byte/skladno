@@ -12,6 +12,7 @@ import {
   BILLING_CONTACTS_ENV,
   isMissingBillingColumnError,
   isPlatformAdmin,
+  listCompaniesForBillingAdmin,
   listVisiblePlanPayments,
   methodLabel,
   PAYMENT_METHODS,
@@ -62,23 +63,8 @@ export default async function TariffPage({
   const contacts = String(process.env[BILLING_CONTACTS_ENV] ?? "").trim();
   const admin = isPlatformAdmin(u.id);
 
-  const allCompanies = admin
-    ? await prisma.company
-        .findMany({
-          select: { id: true, name: true, plan: true, paidUntil: true },
-          orderBy: { name: "asc" },
-          take: 500,
-        })
-        .catch(async (error) => {
-          if (!isMissingBillingColumnError(error)) throw error;
-          const rows = await prisma.company.findMany({
-            select: { id: true, name: true },
-            orderBy: { name: "asc" },
-            take: 500,
-          });
-          return rows.map((r) => ({ ...r, plan: "trial", paidUntil: null as Date | null }));
-        })
-    : [];
+  // Список компаний для продления формируется только для PLATFORM_ADMIN_IDS.
+  const allCompanies = admin ? await listCompaniesForBillingAdmin(u.id) : [];
 
   const requestedCompany = typeof sp.company === "string" ? sp.company : "";
   const selectedCompanyId =
@@ -178,8 +164,7 @@ export default async function TariffPage({
                     <select className="select" name="companyId" defaultValue={selectedCompanyId} required>
                       {allCompanies.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.name} — {planLabel(c.plan, locale)}
-                          {c.paidUntil ? ` (${fmtDate(c.paidUntil, locale)})` : ""}
+                          {c.name} — {planLabel(c.plan, locale)} — {c.paidUntil ? fmtDate(c.paidUntil, locale) : d.noLimit}
                         </option>
                       ))}
                     </select>

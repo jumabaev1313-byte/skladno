@@ -1,6 +1,10 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { SignJWT } from "jose";
+import { sessionKey } from "../src/lib/token";
+import { registerAction } from "../src/app/actions";
+import TariffPage from "../src/app/(app)/tariff/page";
 import { prisma } from "../src/lib/db";
 import { addMovement, applyInventory, AppError, cancelMovement, DuplicateOperationError } from "../src/lib/movements";
 import { returnMovement } from "../src/lib/returns";
@@ -12,7 +16,7 @@ import {
   upsertReservation,
 } from "../src/lib/reservations";
 import { movementReportTotals } from "../src/lib/reports";
-import { toCsv } from "../src/lib/format";
+import { fmtDate, toCsv } from "../src/lib/format";
 import {
   addMonthsClamped,
   BILLING_ADMIN_ONLY_MESSAGE,
@@ -21,11 +25,53 @@ import {
   DAY_MS,
   extendPlanManually,
   isPlanExpired,
+  listCompaniesForBillingAdmin,
   listVisiblePlanPayments,
   nextPaidUntilAfterExtension,
   tariffState,
+  TRIAL_DAYS,
+  trialPaidUntil,
 } from "../src/lib/billing";
 import { BillingReadOnlyError } from "../src/lib/errors";
+
+const { cookieStore } = vi.hoisted(() => ({ cookieStore: new Map<string, string>() }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (k: string) => (cookieStore.has(k) ? { name: k, value: cookieStore.get(k)! } : undefined),
+    set: (k: string, v: string) => { cookieStore.set(k, v); },
+    delete: (k: string) => { cookieStore.delete(k); },
+  }),
+}));
+vi.mock("next/navigation", () => ({
+  redirect: (url: string) => { throw new Error(`NEXT_REDIRECT:${url}`); },
+}));
+
+async function signIn(sess: { id: string; companyId: string; role: string; name: string }) {
+  const token = await new SignJWT({ ...sess })
+    .setProtectedHeader({ alg: "HS256" })
+    .setExpirationTime("7d")
+    .sign(sessionKey());
+  cookieStore.set("s", token);
+}
+
+function hasNamedInput(node: unknown, name: string): boolean {
+  if (node == null || typeof node !== "object") return false;
+  if (Array.isArray(node)) return node.some((n) => hasNamedInput(n, name));
+  const props = (node as { props?: Record<string, unknown> }).props;
+  if (!props) return false;
+  if (props.name === name) return true;
+  return Object.values(props).some((v) => hasNamedInput(v, name));
+}
+
+function collectText(node: unknown): string {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(collectText).join(" ");
+  if (typeof node === "object" && "props" in node) {
+    return Object.values((node as { props: Record<string, unknown> }).props).map(collectText).join(" ");
+  }
+  return "";
+}
 
 let cid = "", oid = "", wid = "", pid = "", orderId = "";
 let cidB = "", oidB = "";
@@ -62,6 +108,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   process.env.PLATFORM_ADMIN_IDS = "";
+  cookieStore.clear();
   for (const m of [
     prisma.planPayment,
     prisma.inventoryItem,
@@ -102,7 +149,7 @@ beforeEach(async () => {
 
   const b = await prisma.company.create({
     data: {
-      name: "B",
+      name: "Компания-Б-Тест",
       users: { create: [{ name: "owner-b", phone: "11", passwordHash: "x", role: "owner" }] },
     },
     include: { users: true },
@@ -340,5 +387,72 @@ describe("двойной клик продления (operationId как в #46)
     const rows = await prisma.planPayment.findMany({ where: { companyId: cid }, orderBy: { createdAt: "asc" } });
     expect(rows).toHaveLength(2);
     expect(rows.map((r) => r.operationId)).toEqual(["seq-1", "seq-2"]);
+  });
+});
+
+describe("регистрация новой компании", () => {
+  it("ставит plan=trial и paidUntil = сегодня + 14 дней, существующие компании не меняет", async () => {
+    const existingUntil = new Date("2027-06-01T00:00:00.000Z");
+    await setExpiry(existingUntil, cid);
+    const beforeMs = Date.now();
+
+    const fd = new FormData();
+    fd.set("company", "Новая компания");
+    fd.set("name", "Новый владелец");
+    fd.set("phone", "+998901234567");
+    fd.set("password", "secret123");
+    await expect(registerAction(fd)).rejects.toThrow("NEXT_REDIRECT:/dashboard");
+
+    const created = await prisma.company.findFirstOrThrow({
+      where: { name: "Новая компания" },
+      include: { users: true },
+    });
+    expect(created.plan).toBe("trial");
+    expect(created.paidUntil).not.toBeNull();
+    expect(created.paidUntil!.getTime()).toBeGreaterThanOrEqual(beforeMs + TRIAL_DAYS * DAY_MS - 5000);
+    expect(created.paidUntil!.getTime()).toBeLessThanOrEqual(Date.now() + TRIAL_DAYS * DAY_MS + 5000);
+    expect(trialPaidUntil(new Date(beforeMs)).getTime()).toBe(beforeMs + TRIAL_DAYS * DAY_MS);
+    expect(tariffState(created.paidUntil, new Date(beforeMs))).toBe("active");
+    expect(created.users[0].role).toBe("owner");
+
+    // Существующая компания не тронута
+    expect((await prisma.company.findUniqueOrThrow({ where: { id: cid } })).paidUntil?.toISOString())
+      .toBe(existingUntil.toISOString());
+  });
+});
+
+describe("выбор компании в форме продления только для PLATFORM_ADMIN_IDS", () => {
+  it("не админ не получает список компаний и не видит форму продления на «Тариф»", async () => {
+    process.env.PLATFORM_ADMIN_IDS = "";
+    await expect(listCompaniesForBillingAdmin(oid)).rejects.toThrow(BILLING_ADMIN_ONLY_MESSAGE);
+
+    await signIn({ id: oid, companyId: cid, role: "owner", name: "owner-a" });
+    const tree = await TariffPage({ searchParams: Promise.resolve({}) });
+    expect(hasNamedInput(tree, "companyId")).toBe(false);
+    expect(hasNamedInput(tree, "operationId")).toBe(false);
+    expect(collectText(tree)).not.toContain("Компания-Б-Тест");
+  });
+
+  it("админ получает список (название, план, paidUntil) и видит выбор любой компании на «Тариф»", async () => {
+    const untilB = new Date("2026-01-10T00:00:00.000Z");
+    await setExpiry(untilB, cidB);
+    await prisma.company.update({ where: { id: cidB }, data: { plan: "pro" } });
+    process.env.PLATFORM_ADMIN_IDS = oid;
+
+    const list = await listCompaniesForBillingAdmin(oid);
+    expect(list).toHaveLength(2);
+    const rowB = list.find((c) => c.id === cidB)!;
+    expect(rowB.name).toBe("Компания-Б-Тест");
+    expect(rowB.plan).toBe("pro");
+    expect(rowB.paidUntil?.toISOString()).toBe(untilB.toISOString());
+
+    await signIn({ id: oid, companyId: cid, role: "owner", name: "owner-a" });
+    const tree = await TariffPage({ searchParams: Promise.resolve({ company: cidB }) });
+    expect(hasNamedInput(tree, "companyId")).toBe(true);
+    expect(hasNamedInput(tree, "operationId")).toBe(true);
+    const text = collectText(tree);
+    expect(text).toContain("Компания-Б-Тест");
+    expect(text).toContain("Pro");
+    expect(text).toContain(fmtDate(untilB, "ru"));
   });
 });
