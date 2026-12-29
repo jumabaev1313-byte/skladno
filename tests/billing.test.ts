@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import bcrypt from "bcryptjs";
-import { jwtVerify, SignJWT } from "jose";
+import { SignJWT } from "jose";
 import { sessionKey } from "../src/lib/token";
 import {
   activatePlanLinkAction,
@@ -44,14 +44,11 @@ import {
 import {
   activatePlanLink,
   clearActivationAttempts,
-  consumeLinkRevealCookie,
   createPlanLink,
   getActivatablePlanLink,
   hashLinkCode,
   listPlanLinksForAdmin,
-  PLAN_LINK_REVEAL_COOKIE,
   planLinkStatus,
-  setLinkRevealCookie,
   PLAN_LINK_INVALID_MESSAGE,
   PLAN_LINK_NOT_OWNER_MESSAGE,
   PLAN_LINK_TOO_MANY_MESSAGE,
@@ -60,20 +57,17 @@ import {
 } from "../src/lib/plan-links";
 import { BillingReadOnlyError } from "../src/lib/errors";
 
-const { cookieStore, cookieOptions } = vi.hoisted(() => ({
+const { cookieStore } = vi.hoisted(() => ({
   cookieStore: new Map<string, string>(),
-  cookieOptions: new Map<string, Record<string, unknown>>(),
 }));
 vi.mock("next/headers", () => ({
   cookies: async () => ({
     get: (k: string) => (cookieStore.has(k) ? { name: k, value: cookieStore.get(k)! } : undefined),
-    set: (k: string, v: string, opts?: Record<string, unknown>) => {
+    set: (k: string, v: string) => {
       cookieStore.set(k, v);
-      if (opts) cookieOptions.set(k, opts);
     },
     delete: (k: string) => {
       cookieStore.delete(k);
-      cookieOptions.delete(k);
     },
   }),
 }));
@@ -102,8 +96,11 @@ function collectText(node: unknown): string {
   if (node == null || typeof node === "boolean") return "";
   if (typeof node === "string" || typeof node === "number") return String(node);
   if (Array.isArray(node)) return node.map(collectText).join(" ");
-  if (typeof node === "object" && "props" in node) {
-    return Object.values((node as { props: Record<string, unknown> }).props).map(collectText).join(" ");
+  if (typeof node === "object") {
+    if ("props" in node) {
+      return Object.values((node as { props: Record<string, unknown> }).props).map(collectText).join(" ");
+    }
+    return Object.values(node as Record<string, unknown>).map(collectText).join(" ");
   }
   return "";
 }
@@ -157,7 +154,6 @@ beforeAll(async () => {
 beforeEach(async () => {
   process.env.PLATFORM_ADMIN_IDS = "";
   cookieStore.clear();
-  cookieOptions.clear();
   for (const m of [
     prisma.planLink,
     prisma.planPayment,
@@ -658,7 +654,9 @@ describe("активация тарифа по одноразовой ссылк
     fdCreate.set("months", "1");
     fdCreate.set("amount", "100000");
     await signIn({ id: oid, companyId: cid, role: "owner", name: "owner-a" });
-    await expect(createPlanLinkAction(fdCreate)).rejects.toThrow(`NEXT_REDIRECT:/tariff?e=${encodeURIComponent(BILLING_ADMIN_ONLY_MESSAGE)}`);
+    const created = await createPlanLinkAction({ code: null, error: null }, fdCreate);
+    expect(created.code).toBeNull();
+    expect(created.error).toBe(BILLING_ADMIN_ONLY_MESSAGE);
 
     const fdRevoke = new FormData();
     fdRevoke.set("linkId", link.id);
@@ -685,7 +683,7 @@ describe("активация тарифа по одноразовой ссылк
     expect(await qty()).toBe(14);
   });
 
-  it("код показывается один раз через подписанный httpOnly-cookie (5 мин, привязан к сессии админа), не попадая в URL и не хранясь в БД", async () => {
+  it("createPlanLinkAction возвращает код только админу (без URL/cookie), повторный показ после рендера страницы отсутствует", async () => {
     process.env.PLATFORM_ADMIN_IDS = oid;
     await signIn({ id: oid, companyId: cid, role: "owner", name: "owner-a" });
 
@@ -693,40 +691,49 @@ describe("активация тарифа по одноразовой ссылк
     fd.set("plan", "start");
     fd.set("months", "1");
     fd.set("amount", "100000");
-    await expect(createPlanLinkAction(fd)).rejects.toThrow("NEXT_REDIRECT:/tariff");
+    const result = await createPlanLinkAction({ code: null, error: null }, fd);
+    expect(result.error).toBeNull();
+    expect(typeof result.code).toBe("string");
+    expect((result.code ?? "").length).toBeGreaterThanOrEqual(32);
 
-    const cookieValue = cookieStore.get(PLAN_LINK_REVEAL_COOKIE);
-    expect(cookieValue).toBeTruthy();
-    expect(cookieOptions.get(PLAN_LINK_REVEAL_COOKIE)).toMatchObject({
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: 300,
-    });
-    const { payload } = await jwtVerify(cookieValue!, sessionKey());
-    const code = typeof payload.code === "string" ? payload.code : "";
-    expect(code.length).toBeGreaterThanOrEqual(32);
-    expect(payload.userId).toBe(oid);
-    expect(Number(payload.exp) - Number(payload.iat)).toBe(300);
-    expect(cookieValue).not.toContain("linkCreated");
+    // Код не кладётся в cookies/URL, только в состояние действия; в БД — только хэш.
+    expect(cookieStore.size).toBe(1);
+    expect([...cookieStore.keys()]).toEqual(["s"]);
     const rows = await prisma.planLink.findMany();
     expect(rows).toHaveLength(1);
-    expect(rows[0].tokenHash).toBe(hashLinkCode(code));
+    expect(rows[0].tokenHash).toBe(hashLinkCode(result.code!));
+    expect(JSON.stringify(rows)).not.toContain(result.code);
 
-    // Подпись и срок проверяются на любом инстансе: cookie достаточно перенести в другой процесс.
-    const first = collectText(await TariffPage({ searchParams: Promise.resolve({}) }));
-    expect(first.includes("/activate/" + code)).toBe(true);
-    expect(cookieStore.has(PLAN_LINK_REVEAL_COOKIE)).toBe(false);
-    const second = collectText(await TariffPage({ searchParams: Promise.resolve({}) }));
-    expect(second.includes(code)).toBe(false);
+    // Страница тарифа сама по себе код не показывает (повторного показа нет).
+    const tree = collectText(await TariffPage({ searchParams: Promise.resolve({}) }));
+    expect(tree.includes(result.code!)).toBe(false);
 
-    // Чужая сессия не получает код даже из скопированного cookie.
-    cookieStore.set(PLAN_LINK_REVEAL_COOKIE, cookieValue!);
-    await signIn({ id: oidB, companyId: cidB, role: "owner", name: "owner-b" });
-    expect(await consumeLinkRevealCookie(oidB)).toBeNull();
-    expect(cookieStore.has(PLAN_LINK_REVEAL_COOKIE)).toBe(false);
+    // Не админ не получает код.
+    process.env.PLATFORM_ADMIN_IDS = "";
+    const denied = await createPlanLinkAction({ code: null, error: null }, fd);
+    expect(denied.code).toBeNull();
+    expect(denied.error).toBe(BILLING_ADMIN_ONLY_MESSAGE);
+  });
 
-    expect(JSON.stringify(rows)).not.toContain(code);
+  it("TariffPage рендерится без ошибки в двух ролях: PLATFORM_ADMIN_IDS и обычный owner", async () => {
+    // PLATFORM_ADMIN_IDS: админ видит форму создания ссылки и список ссылок.
+    process.env.PLATFORM_ADMIN_IDS = oid;
+    await signIn({ id: oid, companyId: cid, role: "owner", name: "owner-a" });
+    const { code } = await createLink({ actorUserId: oid, companyId: cidB });
+    const adminTree = collectText(await TariffPage({ searchParams: Promise.resolve({}) }));
+    expect(adminTree.includes("Тариф")).toBe(true);
+    expect(adminTree.includes("Создать ссылку")).toBe(true);
+    expect(adminTree.includes("Ожидает")).toBe(true);
+    // Код/хэш не попадают в страницу.
+    expect(adminTree.includes(code)).toBe(false);
+
+    // Обычный owner (не админ): страницу тарифа видит, админ-блок не видит, без ошибок.
+    process.env.PLATFORM_ADMIN_IDS = "";
+    const ownerTree = collectText(await TariffPage({ searchParams: Promise.resolve({}) }));
+    expect(ownerTree.includes("Тариф")).toBe(true);
+    expect(ownerTree.includes("Создать ссылку")).toBe(false);
+    expect(ownerTree.includes("Ссылки активации тарифа")).toBe(false);
+    expect(ownerTree.includes(code)).toBe(false);
   });
 
   it("чужие компании не видят ссылки; админ видит статусы без кода и хэша", async () => {

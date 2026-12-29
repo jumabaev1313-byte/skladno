@@ -5,13 +5,12 @@ import { need } from "@/lib/session";
 import { getLocale } from "@/lib/locale";
 import { dict } from "@/lib/i18n";
 import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/format";
-import { createPlanLinkAction, extendCompanyPlanAction } from "@/app/actions";
+import { extendCompanyPlanAction } from "@/app/actions";
 import { Flash, type SP } from "@/components/flash";
 import { Badge, Empty, Notice, PageHead } from "@/components/ui";
-import { CopyLinkButton } from "@/components/copy-link-button";
+import { CreatePlanLinkForm } from "@/components/create-plan-link-form";
 import { RevokeLinkButton } from "@/components/revoke-link-button";
 import {
-  consumeLinkRevealCookie,
   LINK_PLANS,
   listPlanLinksForAdmin,
   PLAN_LINK_TTL_DAYS,
@@ -74,8 +73,6 @@ export default async function TariffPage({
 
   // Список компаний для продления и ссылок формируется только для PLATFORM_ADMIN_IDS.
   const allCompanies = admin ? await listCompaniesForBillingAdmin(u.id) : [];
-  // Cookie удаляется при первом обращении; код отдаётся только администратору, создавшему ссылку.
-  const revealedCode = await consumeLinkRevealCookie(u.id);
   const links = admin ? await listPlanLinksForAdmin(u.id) : [];
 
   const statusText = (s: PlanLinkStatus) =>
@@ -245,23 +242,6 @@ export default async function TariffPage({
               </div>
             </section>
 
-            {revealedCode ? (
-              <section className="card card-pad">
-                <div className="section-title" style={{ margin: "0 0 10px" }}>
-                  <h2>{d.linksTitle}</h2>
-                </div>
-                <p className="small">{d.linkCreatedTitle}</p>
-                <div className="notice" style={{ margin: "10px 0 12px", wordBreak: "break-all" }}>
-                  <code>{`/activate/${revealedCode}`}</code>
-                </div>
-                <CopyLinkButton
-                  path={`/activate/${revealedCode}`}
-                  label={d.linkCopy}
-                  copiedLabel={d.linkCopied}
-                />
-              </section>
-            ) : null}
-
             <section className="card">
               <div className="card-head">
                 <div>
@@ -270,61 +250,24 @@ export default async function TariffPage({
                 </div>
               </div>
               <div className="card-body">
-                <form action={createPlanLinkAction} className="form">
-                  <div className="form-row">
-                    <div className="field">
-                      <label>{d.linkPlanLabel}</label>
-                      <select className="select" name="plan" defaultValue="start" required>
-                        {LINK_PLANS.map((p) => (
-                          <option key={p} value={p}>{planLabel(p, locale)}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="field">
-                      <label>{d.linkMonthsLabel}</label>
-                      <input
-                        className="input"
-                        name="months"
-                        type="number"
-                        min={1}
-                        max={120}
-                        step={1}
-                        defaultValue={1}
-                        required
-                      />
-                    </div>
-                  </div>
-                  <div className="form-row">
-                    <div className="field">
-                      <label>{d.linkAmountLabel}</label>
-                      <input
-                        className="input"
-                        name="amount"
-                        type="text"
-                        inputMode="numeric"
-                        placeholder="150000"
-                        required
-                      />
-                    </div>
-                    <div className="field">
-                      <label>{d.linkCompanyLabel}</label>
-                      <select className="select" name="companyId" defaultValue="">
-                        <option value="">{d.linkAnyCompany}</option>
-                        {allCompanies.map((c) => (
-                          <option key={c.id} value={c.id}>{c.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                  <div className="field">
-                    <label>{d.linkNoteLabel}</label>
-                    <input className="input" name="note" type="text" maxLength={500} />
-                  </div>
-                  <p className="small muted">{d.linkLifetimeHint} ({PLAN_LINK_TTL_DAYS})</p>
-                  <div>
-                    <button className="btn btn-primary" type="submit">{d.linkSubmit}</button>
-                  </div>
-                </form>
+                <CreatePlanLinkForm
+                  plans={[...LINK_PLANS]}
+                  companies={allCompanies.map((c) => ({ id: c.id, name: c.name }))}
+                  labels={{
+                    plan: d.linkPlanLabel,
+                    months: d.linkMonthsLabel,
+                    amount: d.linkAmountLabel,
+                    company: d.linkCompanyLabel,
+                    anyCompany: d.linkAnyCompany,
+                    note: d.linkNoteLabel,
+                    submit: d.linkSubmit,
+                    pending: d.linkSubmitting,
+                    createdTitle: d.linkCreatedTitle,
+                    copy: d.linkCopy,
+                    copied: d.linkCopied,
+                    lifetime: `${d.linkLifetimeHint} (${PLAN_LINK_TTL_DAYS})`,
+                  }}
+                />
               </div>
             </section>
 

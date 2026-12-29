@@ -22,7 +22,6 @@ import {
   activatePlanLink,
   createPlanLink,
   revokePlanLink,
-  setLinkRevealCookie,
 } from "@/lib/plan-links";
 import {
   assertBillingAllowsWrite,
@@ -151,11 +150,16 @@ export async function loginAction(f: FormData) {
   }, next);
 }
 
-// Создание одноразовой ссылки активации: только PLATFORM_ADMIN_IDS, код показывается один раз.
-export async function createPlanLinkAction(f: FormData) {
-  const u = await need();
-  const back = "/tariff";
-  return run(back, async () => {
+export type CreatePlanLinkActionState = { code: string | null; error: string | null };
+
+// Создание одноразовой ссылки активации: только PLATFORM_ADMIN_IDS.
+// Код возвращается только в состоянии действия (без URL/логов/БД) и показывается один раз в клиентском компоненте.
+export async function createPlanLinkAction(
+  _prev: CreatePlanLinkActionState,
+  f: FormData,
+): Promise<CreatePlanLinkActionState> {
+  try {
+    const u = await need();
     denyDemo(u.role);
     const { code } = await createPlanLink({
       actorUserId: u.id,
@@ -165,10 +169,11 @@ export async function createPlanLinkAction(f: FormData) {
       note: t(f, "note") || null,
       companyId: t(f, "companyId") || null,
     });
-    // Код не попадает в URL, базу или логи: одноразовый показ через подписанный httpOnly-cookie.
-    await setLinkRevealCookie(u.id, code);
-    redirect(back);
-  });
+    return { code, error: null };
+  } catch (e) {
+    if (e instanceof AppError) return { code: null, error: e.message };
+    throw e;
+  }
 }
 
 export async function revokePlanLinkAction(f: FormData) {
