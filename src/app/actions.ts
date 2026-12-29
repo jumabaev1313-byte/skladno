@@ -21,8 +21,8 @@ import { getClientIp } from "@/lib/request-ip";
 import {
   activatePlanLink,
   createPlanLink,
-  issueLinkReveal,
   revokePlanLink,
+  setLinkRevealCookie,
 } from "@/lib/plan-links";
 import {
   assertBillingAllowsWrite,
@@ -165,8 +165,9 @@ export async function createPlanLinkAction(f: FormData) {
       note: t(f, "note") || null,
       companyId: t(f, "companyId") || null,
     });
-    // Код не попадает в URL, базу или логи: в адресной строке только одноразовый ключ показа.
-    redirect(withQuery(back, "linkCreated", issueLinkReveal(u.id, code)));
+    // Код не попадает в URL, базу или логи: одноразовый показ через подписанный httpOnly-cookie.
+    await setLinkRevealCookie(u.id, code);
+    redirect(back);
   });
 }
 

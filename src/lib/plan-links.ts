@@ -1,8 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
+import { jwtVerify, SignJWT } from "jose";
+import { cookies } from "next/headers";
 import { prisma } from "./db";
 import { AppError } from "./errors";
 import { BILLING_ADMIN_ONLY_MESSAGE, DAY_MS, isPlatformAdmin, MAX_EXTENSION_MONTHS, nextPaidUntilAfterExtension } from "./billing";
 import { clearAttempts, registerFailedAttempt, tooManyAttempts } from "./ratelimit";
+import { sessionKey } from "./token";
 
 /** Ссылки создаются только для тарифов start / business. */
 export const LINK_PLANS = ["start", "business"] as const;
@@ -15,7 +18,7 @@ const LINK_CODE_RE = /^[A-Za-z0-9_-]{43,86}$/;
 const ATTEMPT_LIMIT = 8;
 const ATTEMPT_WINDOW_MS = 10 * 60_000;
 const MIN_RESPONSE_MS = 35; // выравнивание времени ответа, чтобы не отличать существующий код от несуществующего
-const REVEAL_TTL_MS = 5 * 60_000;
+const REVEAL_TTL_SECONDS = 5 * 60;
 
 // Единые сообщения для всех состояний ссылки: нет оракула «существует ли такой код».
 export const PLAN_LINK_INVALID_MESSAGE =
@@ -157,23 +160,41 @@ export function clearActivationAttempts(ip: string, userId?: string) {
   for (const key of attemptKeys(ip, userId)) clearAttempts(key);
 }
 
-// Одноразовый показ созданного кода: код не попадает в URL, базу или логи сервера.
-type RevealEntry = { code: string; userId: string; expiresAt: number };
-const g = globalThis as unknown as { planLinkReveals?: Map<string, RevealEntry> };
-const reveals = g.planLinkReveals ?? (g.planLinkReveals = new Map<string, RevealEntry>());
+// Одноразовый показ созданного кода: подписанный httpOnly-cookie с привязкой к сессии админа.
+// Код не попадает в URL, базу или логи сервера; cookie живёт 5 минут и работает на нескольких инстансах.
+export const PLAN_LINK_REVEAL_COOKIE = "plan_link_reveal";
 
-export function issueLinkReveal(userId: string, code: string, now = Date.now()): string {
-  for (const [key, entry] of reveals) if (entry.expiresAt <= now) reveals.delete(key);
-  const revealId = randomBytes(24).toString("base64url");
-  reveals.set(revealId, { code, userId, expiresAt: now + REVEAL_TTL_MS });
-  return revealId;
+export async function setLinkRevealCookie(userId: string, code: string) {
+  const jwt = await new SignJWT({ code, userId })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime(`${REVEAL_TTL_SECONDS}s`)
+    .sign(sessionKey());
+  const secure = process.env.COOKIE_SECURE
+    ? process.env.COOKIE_SECURE !== "false"
+    : process.env.NODE_ENV === "production";
+  (await cookies()).set(PLAN_LINK_REVEAL_COOKIE, jwt, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure,
+    path: "/",
+    maxAge: REVEAL_TTL_SECONDS,
+  });
 }
 
-export function consumeLinkReveal(userId: string, revealId: string, now = Date.now()): string | null {
-  const entry = reveals.get(revealId);
-  reveals.delete(revealId); // удаляется при первом обращении, даже если запросил другой пользователь
-  if (!entry || entry.userId !== userId || entry.expiresAt <= now) return null;
-  return entry.code;
+/** Удаляет cookie при первом обращении (даже для чужой сессии) и возвращает код только владельцу сессии. */
+export async function consumeLinkRevealCookie(userId: string): Promise<string | null> {
+  const jar = await cookies();
+  const raw = jar.get(PLAN_LINK_REVEAL_COOKIE)?.value;
+  jar.delete(PLAN_LINK_REVEAL_COOKIE);
+  if (!raw) return null;
+  try {
+    const { payload } = await jwtVerify(raw, sessionKey());
+    if (payload.userId !== userId || typeof payload.code !== "string") return null;
+    return payload.code;
+  } catch {
+    return null;
+  }
 }
 
 export type CreatePlanLinkInput = {

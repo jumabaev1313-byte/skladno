@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import bcrypt from "bcryptjs";
-import { SignJWT } from "jose";
+import { jwtVerify, SignJWT } from "jose";
 import { sessionKey } from "../src/lib/token";
 import {
   activatePlanLinkAction,
@@ -12,6 +12,7 @@ import {
   revokePlanLinkAction,
 } from "../src/app/actions";
 import TariffPage from "../src/app/(app)/tariff/page";
+import LoginPage from "../src/app/login/page";
 import ActivatePage from "../src/app/activate/[code]/page";
 import { prisma } from "../src/lib/db";
 import { addMovement, applyInventory, AppError, cancelMovement, DuplicateOperationError } from "../src/lib/movements";
@@ -43,13 +44,14 @@ import {
 import {
   activatePlanLink,
   clearActivationAttempts,
-  consumeLinkReveal,
+  consumeLinkRevealCookie,
   createPlanLink,
   getActivatablePlanLink,
   hashLinkCode,
-  issueLinkReveal,
   listPlanLinksForAdmin,
+  PLAN_LINK_REVEAL_COOKIE,
   planLinkStatus,
+  setLinkRevealCookie,
   PLAN_LINK_INVALID_MESSAGE,
   PLAN_LINK_NOT_OWNER_MESSAGE,
   PLAN_LINK_TOO_MANY_MESSAGE,
@@ -58,12 +60,21 @@ import {
 } from "../src/lib/plan-links";
 import { BillingReadOnlyError } from "../src/lib/errors";
 
-const { cookieStore } = vi.hoisted(() => ({ cookieStore: new Map<string, string>() }));
+const { cookieStore, cookieOptions } = vi.hoisted(() => ({
+  cookieStore: new Map<string, string>(),
+  cookieOptions: new Map<string, Record<string, unknown>>(),
+}));
 vi.mock("next/headers", () => ({
   cookies: async () => ({
     get: (k: string) => (cookieStore.has(k) ? { name: k, value: cookieStore.get(k)! } : undefined),
-    set: (k: string, v: string) => { cookieStore.set(k, v); },
-    delete: (k: string) => { cookieStore.delete(k); },
+    set: (k: string, v: string, opts?: Record<string, unknown>) => {
+      cookieStore.set(k, v);
+      if (opts) cookieOptions.set(k, opts);
+    },
+    delete: (k: string) => {
+      cookieStore.delete(k);
+      cookieOptions.delete(k);
+    },
   }),
 }));
 vi.mock("next/navigation", () => ({
@@ -95,6 +106,19 @@ function collectText(node: unknown): string {
     return Object.values((node as { props: Record<string, unknown> }).props).map(collectText).join(" ");
   }
   return "";
+}
+
+function hiddenNext(node: unknown): unknown {
+  if (node == null || typeof node !== "object") return undefined;
+  if (Array.isArray(node)) return node.map(hiddenNext).find((v) => v !== undefined);
+  const props = (node as { props?: Record<string, unknown> }).props;
+  if (props?.name === "next") return props.value;
+  if (!props) return undefined;
+  for (const v of Object.values(props)) {
+    const found = hiddenNext(v);
+    if (found !== undefined) return found;
+  }
+  return undefined;
 }
 
 let cid = "", oid = "", wid = "", pid = "", orderId = "";
@@ -133,6 +157,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   process.env.PLATFORM_ADMIN_IDS = "";
   cookieStore.clear();
+  cookieOptions.clear();
   for (const m of [
     prisma.planLink,
     prisma.planPayment,
@@ -660,19 +685,48 @@ describe("активация тарифа по одноразовой ссылк
     expect(await qty()).toBe(14);
   });
 
-  it("код показывается один раз через одноразовый ключ, не попадая в URL и не хранясь в БД", async () => {
+  it("код показывается один раз через подписанный httpOnly-cookie (5 мин, привязан к сессии админа), не попадая в URL и не хранясь в БД", async () => {
     process.env.PLATFORM_ADMIN_IDS = oid;
-    const { code } = await createLink({ actorUserId: oid });
-    const revealId = issueLinkReveal(oid, code);
-    expect(revealId).not.toContain(code);
-
     await signIn({ id: oid, companyId: cid, role: "owner", name: "owner-a" });
-    const first = collectText(await TariffPage({ searchParams: Promise.resolve({ linkCreated: revealId }) }));
-    expect(first).toContain(`/activate/${code}`);
-    const second = collectText(await TariffPage({ searchParams: Promise.resolve({ linkCreated: revealId }) }));
-    expect(second).not.toContain(code);
-    expect(consumeLinkReveal(oid, revealId)).toBeNull();
-    expect(JSON.stringify(await prisma.planLink.findMany())).not.toContain(code);
+
+    const fd = new FormData();
+    fd.set("plan", "start");
+    fd.set("months", "1");
+    fd.set("amount", "100000");
+    await expect(createPlanLinkAction(fd)).rejects.toThrow("NEXT_REDIRECT:/tariff");
+
+    const cookieValue = cookieStore.get(PLAN_LINK_REVEAL_COOKIE);
+    expect(cookieValue).toBeTruthy();
+    expect(cookieOptions.get(PLAN_LINK_REVEAL_COOKIE)).toMatchObject({
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 300,
+    });
+    const { payload } = await jwtVerify(cookieValue!, sessionKey());
+    const code = typeof payload.code === "string" ? payload.code : "";
+    expect(code.length).toBeGreaterThanOrEqual(32);
+    expect(payload.userId).toBe(oid);
+    expect(Number(payload.exp) - Number(payload.iat)).toBe(300);
+    expect(cookieValue).not.toContain("linkCreated");
+    const rows = await prisma.planLink.findMany();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].tokenHash).toBe(hashLinkCode(code));
+
+    // Подпись и срок проверяются на любом инстансе: cookie достаточно перенести в другой процесс.
+    const first = collectText(await TariffPage({ searchParams: Promise.resolve({}) }));
+    expect(first.includes("/activate/" + code)).toBe(true);
+    expect(cookieStore.has(PLAN_LINK_REVEAL_COOKIE)).toBe(false);
+    const second = collectText(await TariffPage({ searchParams: Promise.resolve({}) }));
+    expect(second.includes(code)).toBe(false);
+
+    // Чужая сессия не получает код даже из скопированного cookie.
+    cookieStore.set(PLAN_LINK_REVEAL_COOKIE, cookieValue!);
+    await signIn({ id: oidB, companyId: cidB, role: "owner", name: "owner-b" });
+    expect(await consumeLinkRevealCookie(oidB)).toBeNull();
+    expect(cookieStore.has(PLAN_LINK_REVEAL_COOKIE)).toBe(false);
+
+    expect(JSON.stringify(rows)).not.toContain(code);
   });
 
   it("чужие компании не видят ссылки; админ видит статусы без кода и хэша", async () => {
@@ -716,6 +770,33 @@ describe("активация тарифа по одноразовой ссылк
     const tree = collectText(await ActivatePage({ params: Promise.resolve({ code }), searchParams: Promise.resolve({}) }));
     expect(tree.includes("Активация тарифа по ссылке")).toBe(true);
     expect(tree.includes("Промо по ссылке")).toBe(true);
+  });
+
+  it("next на входе принимает только локальные пути с одним «/»: //host, https://, /\\ и пустое отбрасываются", async () => {
+    await prisma.user.update({ where: { id: oid }, data: { passwordHash: await bcrypt.hash("secret123", 4) } });
+    const attempt = async (next: string) => {
+      const fd = new FormData();
+      fd.set("phone", "1");
+      fd.set("password", "secret123");
+      fd.set("next", next);
+      try {
+        await loginAction(fd);
+        return "OK";
+      } catch (e) {
+        return String((e as Error).message);
+      }
+    };
+
+    const good = "/activate/abcdefghijklmnopqrstuvwxyz012345";
+    expect(await attempt(good)).toBe(`NEXT_REDIRECT:${good}`);
+    expect(await attempt("/tariff?company=abc")).toBe("NEXT_REDIRECT:/tariff?company=abc");
+    for (const bad of ["//evil.example/path", "https://evil.example/path", "/\\evil.example", "/\\", ""]) {
+      expect(await attempt(bad)).toBe("NEXT_REDIRECT:/dashboard");
+    }
+    cookieStore.delete("s");
+    // На форме страницы нелокальный next вообще не попадает в скрытое поле.
+    expect(hiddenNext(await LoginPage({ searchParams: Promise.resolve({ next: "//evil.example/path" }) }))).toBeUndefined();
+    expect(hiddenNext(await LoginPage({ searchParams: Promise.resolve({ next: good }) }))).toBe(good);
   });
 
   it("ограничение неудачных попыток по IP и пользователю без утечки существования кода", async () => {

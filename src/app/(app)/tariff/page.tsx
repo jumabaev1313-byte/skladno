@@ -11,7 +11,7 @@ import { Badge, Empty, Notice, PageHead } from "@/components/ui";
 import { CopyLinkButton } from "@/components/copy-link-button";
 import { RevokeLinkButton } from "@/components/revoke-link-button";
 import {
-  consumeLinkReveal,
+  consumeLinkRevealCookie,
   LINK_PLANS,
   listPlanLinksForAdmin,
   PLAN_LINK_TTL_DAYS,
@@ -74,8 +74,8 @@ export default async function TariffPage({
 
   // Список компаний для продления и ссылок формируется только для PLATFORM_ADMIN_IDS.
   const allCompanies = admin ? await listCompaniesForBillingAdmin(u.id) : [];
-  const revealedCode =
-    admin && typeof sp.linkCreated === "string" ? consumeLinkReveal(u.id, sp.linkCreated) : null;
+  // Cookie удаляется при первом обращении; код отдаётся только администратору, создавшему ссылку.
+  const revealedCode = await consumeLinkRevealCookie(u.id);
   const links = admin ? await listPlanLinksForAdmin(u.id) : [];
 
   const statusText = (s: PlanLinkStatus) =>
