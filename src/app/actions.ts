@@ -17,6 +17,13 @@ import { notifyLowStockAfterMove } from "@/lib/alerts";
 import { tooManyAttempts, registerFailedAttempt, clearAttempts } from "@/lib/ratelimit";
 import { createBindCode } from "@/lib/telegram-links";
 import { consumeLoginToken, safeRedirect } from "@/lib/login-tokens";
+import { getClientIp } from "@/lib/request-ip";
+import {
+  activatePlanLink,
+  createPlanLink,
+  issueLinkReveal,
+  revokePlanLink,
+} from "@/lib/plan-links";
 import {
   assertBillingAllowsWrite,
   BILLING_ADMIN_ONLY_MESSAGE,
@@ -28,7 +35,7 @@ import {
 const t = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
 const safeBack = (value: string, fallback: string) =>
-  value.startsWith("/") && !value.startsWith("//") ? value : fallback;
+  value.startsWith("/") && !value.startsWith("//") && !/[\\\r\n]/.test(value) ? value : fallback;
 
 // `back` может уже содержать query (например, /new?type=in).
 function withQuery(base: string, key: string, value: string) {
@@ -126,10 +133,13 @@ export async function registerAction(f: FormData) {
 export async function loginAction(f: FormData) {
   const phoneRaw = t(f, "phone");
   const key = phoneKey(phoneRaw);
+  // Возврат на /activate/<код> после входа (только локальные пути).
+  const next = safeBack(t(f, "next"), "/dashboard");
+  const loginBack = next === "/dashboard" ? "/login" : withQuery("/login", "next", next);
   if (tooManyAttempts(key)) {
-    redirect(`/login?e=${encodeURIComponent("Слишком много попыток. Попробуйте через 10 минут")}`);
+    redirect(withQuery(loginBack, "e", "Слишком много попыток. Попробуйте через 10 минут"));
   }
-  return run("/login", async () => {
+  return run(loginBack, async () => {
     const user = await prisma.user.findFirst({ where: { phone: { in: phoneVariants(phoneRaw) } } });
     const valid = user?.passwordHash ? await bcrypt.compare(t(f, "password"), user.passwordHash) : false;
     if (!user || !valid) {
@@ -138,7 +148,51 @@ export async function loginAction(f: FormData) {
     }
     clearAttempts(key);
     await setSession({ id: user.id, companyId: user.companyId, role: user.role, name: user.name });
-  }, "/dashboard");
+  }, next);
+}
+
+// Создание одноразовой ссылки активации: только PLATFORM_ADMIN_IDS, код показывается один раз.
+export async function createPlanLinkAction(f: FormData) {
+  const u = await need();
+  const back = "/tariff";
+  return run(back, async () => {
+    denyDemo(u.role);
+    const { code } = await createPlanLink({
+      actorUserId: u.id,
+      plan: t(f, "plan"),
+      months: asInt(t(f, "months"), NaN),
+      amount: asMoney(t(f, "amount")),
+      note: t(f, "note") || null,
+      companyId: t(f, "companyId") || null,
+    });
+    // Код не попадает в URL, базу или логи: в адресной строке только одноразовый ключ показа.
+    redirect(withQuery(back, "linkCreated", issueLinkReveal(u.id, code)));
+  });
+}
+
+export async function revokePlanLinkAction(f: FormData) {
+  const u = await need();
+  const back = "/tariff";
+  return run(back, async () => {
+    denyDemo(u.role);
+    await revokePlanLink(u.id, t(f, "linkId"));
+  }, withQuery(back, "ok", "Ссылка отозвана / Havola bekor qilindi"));
+}
+
+export async function activatePlanLinkAction(f: FormData) {
+  const u = await need();
+  const rawCode = t(f, "code");
+  const ip = await getClientIp();
+  const back = rawCode ? `/activate/${encodeURIComponent(rawCode)}` : "/tariff";
+  return run(back, async () => {
+    await activatePlanLink({
+      code: rawCode,
+      actorUserId: u.id,
+      companyId: u.companyId,
+      actorRole: u.role,
+      ip,
+    });
+  }, withQuery("/tariff", "ok", "Тариф активирован / Tarif faollashtirildi"));
 }
 
 export async function logoutAction() {

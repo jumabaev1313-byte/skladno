@@ -49,6 +49,8 @@ model Company {
   unitConversions UnitConversion[]
   backupLogs    BackupLog[]
   planPayments  PlanPayment[]
+  planLinks     PlanLink[]    @relation("PlanLinkCompany")
+  usedPlanLinks PlanLink[]    @relation("PlanLinkUsedByCompany")
 }
 
 model User {
@@ -347,4 +349,26 @@ model PlanPayment {
 
   @@unique([companyId, operationId])
   @@index([companyId, createdAt])
+}
+
+// Одноразовые ссылки активации тарифа: в базе только SHA-256 хэш кода, не сам код.
+model PlanLink {
+  id              String    @id @default(cuid())
+  tokenHash       String    @unique
+  plan            String
+  months          Int
+  amount          Int
+  note            String?
+  companyId       String?
+  expiresAt       DateTime
+  usedAt          DateTime?
+  usedByCompanyId String?
+  revokedAt       DateTime?
+  createdBy       String
+  createdAt       DateTime  @default(now())
+  company         Company?  @relation("PlanLinkCompany", fields: [companyId], references: [id])
+  usedByCompany   Company?  @relation("PlanLinkUsedByCompany", fields: [usedByCompanyId], references: [id])
+
+  @@index([createdAt])
+  @@index([companyId])
 }

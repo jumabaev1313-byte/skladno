@@ -5,7 +5,7 @@ import type { Locale } from "./i18n";
 export const PLANS = ["trial", "start", "business", "pro"] as const;
 export type PlanId = (typeof PLANS)[number];
 
-export const PAYMENT_METHODS = ["cash", "transfer", "card", "other"] as const;
+export const PAYMENT_METHODS = ["cash", "transfer", "card", "other", "link"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
@@ -334,8 +334,8 @@ const PLAN_LABELS: Record<Locale, Record<PlanId, string>> = {
 };
 
 const METHOD_LABELS: Record<Locale, Record<PaymentMethod, string>> = {
-  ru: { cash: "Наличные", transfer: "Банковский перевод", card: "Карта", other: "Другое" },
-  uz: { cash: "Naqd", transfer: "Bank o‘tkazmasi", card: "Karta", other: "Boshqa" },
+  ru: { cash: "Наличные", transfer: "Банковский перевод", card: "Карта", other: "Другое", link: "Ссылка" },
+  uz: { cash: "Naqd", transfer: "Bank o‘tkazmasi", card: "Karta", other: "Boshqa", link: "Havola" },
 };
 
 export function planLabel(plan: string, locale: Locale = "ru"): string {

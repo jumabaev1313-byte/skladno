@@ -1,10 +1,18 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import bcrypt from "bcryptjs";
 import { SignJWT } from "jose";
 import { sessionKey } from "../src/lib/token";
-import { registerAction } from "../src/app/actions";
+import {
+  activatePlanLinkAction,
+  createPlanLinkAction,
+  loginAction,
+  registerAction,
+  revokePlanLinkAction,
+} from "../src/app/actions";
 import TariffPage from "../src/app/(app)/tariff/page";
+import ActivatePage from "../src/app/activate/[code]/page";
 import { prisma } from "../src/lib/db";
 import { addMovement, applyInventory, AppError, cancelMovement, DuplicateOperationError } from "../src/lib/movements";
 import { returnMovement } from "../src/lib/returns";
@@ -32,6 +40,22 @@ import {
   TRIAL_DAYS,
   trialPaidUntil,
 } from "../src/lib/billing";
+import {
+  activatePlanLink,
+  clearActivationAttempts,
+  consumeLinkReveal,
+  createPlanLink,
+  getActivatablePlanLink,
+  hashLinkCode,
+  issueLinkReveal,
+  listPlanLinksForAdmin,
+  planLinkStatus,
+  PLAN_LINK_INVALID_MESSAGE,
+  PLAN_LINK_NOT_OWNER_MESSAGE,
+  PLAN_LINK_TOO_MANY_MESSAGE,
+  PLAN_LINK_TTL_DAYS,
+  revokePlanLink,
+} from "../src/lib/plan-links";
 import { BillingReadOnlyError } from "../src/lib/errors";
 
 const { cookieStore } = vi.hoisted(() => ({ cookieStore: new Map<string, string>() }));
@@ -110,6 +134,7 @@ beforeEach(async () => {
   process.env.PLATFORM_ADMIN_IDS = "";
   cookieStore.clear();
   for (const m of [
+    prisma.planLink,
     prisma.planPayment,
     prisma.inventoryItem,
     prisma.inventorySession,
@@ -156,6 +181,11 @@ beforeEach(async () => {
   });
   cidB = b.id;
   oidB = b.users[0].id;
+
+  for (const ip of ["203.0.113.10", "unknown"]) {
+    clearActivationAttempts(ip);
+    for (const uid of [oid, oidB, wid, adminUid]) clearActivationAttempts(ip, uid);
+  }
 
   process.env.PLATFORM_ADMIN_IDS = adminUid;
   await mv("IN", 10);
@@ -454,5 +484,250 @@ describe("выбор компании в форме продления толь�
     expect(text).toContain("Компания-Б-Тест");
     expect(text).toContain("Pro");
     expect(text).toContain(fmtDate(untilB, "ru"));
+  });
+});
+
+describe("активация тарифа по одноразовой ссылке", () => {
+  const ip = "203.0.113.10";
+  const createLink = (extra: Partial<Parameters<typeof createPlanLink>[0]> = {}) =>
+    createPlanLink({
+      actorUserId: adminUid,
+      plan: "start",
+      months: 2,
+      amount: 300000,
+      note: "Промо по ссылке",
+      ...extra,
+    });
+  const activate = (code: string, extra: Partial<Parameters<typeof activatePlanLink>[0]> = {}) =>
+    activatePlanLink({
+      code,
+      actorUserId: oid,
+      companyId: cid,
+      actorRole: "owner",
+      ip,
+      ...extra,
+    });
+  const lookup = (code: string, userId = oid, companyId = cid) =>
+    getActivatablePlanLink(code, { userId, ip, companyId });
+
+  it("успешная активация: хэш вместо кода в БД, paidUntil и PlanPayment(method=link)", async () => {
+    const before = Date.now();
+    const { link, code } = await createLink({ months: 3, amount: 450000, note: "Весенний промо" });
+    expect(code.length).toBeGreaterThanOrEqual(32);
+    expect(link.status).toBe("pending");
+    expect(link.expiresAt.getTime()).toBeGreaterThanOrEqual(before + PLAN_LINK_TTL_DAYS * DAY_MS - 1000);
+    expect(link.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + PLAN_LINK_TTL_DAYS * DAY_MS + 1000);
+
+    const row = await prisma.planLink.findUniqueOrThrow({ where: { id: link.id } });
+    expect(row.tokenHash).toBe(hashLinkCode(code));
+    expect(JSON.stringify(row)).not.toContain(code);
+    expect(JSON.stringify(row)).not.toContain("/activate/");
+    expect(await lookup(code)).toMatchObject({ id: link.id, plan: "start", months: 3, amount: 450000 });
+
+    const r = await activate(code);
+    expect(r.payment).toMatchObject({
+      companyId: cid, plan: "start", months: 3, amount: 450000,
+      method: "link", note: "Весенний промо", operationId: `plan-link:${link.id}`, createdBy: oid,
+    });
+    expect(JSON.stringify(r.payment)).not.toContain(code);
+
+    const company = await prisma.company.findUniqueOrThrow({ where: { id: cid } });
+    expect(company.plan).toBe("start");
+    expect(company.paidUntil?.toISOString()).toBe(r.paidUntil.toISOString());
+    expect(company.billingNote).toBe("Весенний промо");
+
+    const after = await prisma.planLink.findUniqueOrThrow({ where: { id: link.id } });
+    expect(after.usedAt).not.toBeNull();
+    expect(after.usedByCompanyId).toBe(cid);
+    expect(after.revokedAt).toBeNull();
+    expect(planLinkStatus(after)).toBe("used");
+    expect(await lookup(code)).toBeNull();
+    expect(await prisma.planPayment.count({ where: { companyId: cid } })).toBe(1);
+  });
+
+  it("повторная активация не проходит: одна запись и один сдвиг срока", async () => {
+    const future = new Date(Date.now() + 20 * DAY_MS);
+    await setExpiry(future);
+    const { link, code } = await createLink({ months: 2 });
+    const first = await activate(code);
+    expect(first.paidUntil.toISOString()).toBe(addMonthsClamped(future, 2).toISOString());
+
+    await expect(activate(code)).rejects.toThrow(PLAN_LINK_INVALID_MESSAGE);
+    expect(await prisma.planPayment.count({ where: { companyId: cid } })).toBe(1);
+    expect((await paidUntilOf())?.toISOString()).toBe(first.paidUntil.toISOString());
+  });
+
+  it("параллельные запросы активируют ровно один раз", async () => {
+    const future = new Date(Date.now() + 20 * DAY_MS);
+    await setExpiry(future);
+    const { link, code } = await createLink({ months: 2 });
+    const results = await Promise.allSettled([
+      activate(code),
+      activate(code),
+      activate(code),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "rejected")).toHaveLength(2);
+    expect(await prisma.planPayment.count({ where: { companyId: cid, operationId: `plan-link:${link.id}` } })).toBe(1);
+    expect((await paidUntilOf())?.toISOString()).toBe(addMonthsClamped(future, 2).toISOString());
+  });
+
+  it("просроченная ссылка не активируется", async () => {
+    const { link, code } = await createLink({
+      now: new Date(Date.now() - (PLAN_LINK_TTL_DAYS + 1) * DAY_MS),
+    });
+    expect(planLinkStatus(await prisma.planLink.findUniqueOrThrow({ where: { id: link.id } }))).toBe("expired");
+    expect(await lookup(code)).toBeNull();
+    await expect(activate(code)).rejects.toThrow(PLAN_LINK_INVALID_MESSAGE);
+    expect(await prisma.planPayment.count({ where: { companyId: cid } })).toBe(0);
+    expect(await prisma.company.findUniqueOrThrow({ where: { id: cid } })).toMatchObject({ plan: "trial", paidUntil: null });
+  });
+
+  it("отозванная ссылка не активируется, отзыв доступен только админу", async () => {
+    const { link, code } = await createLink();
+    await expect(revokePlanLink(oid, link.id)).rejects.toThrow(BILLING_ADMIN_ONLY_MESSAGE);
+    await revokePlanLink(adminUid, link.id);
+
+    expect(planLinkStatus(await prisma.planLink.findUniqueOrThrow({ where: { id: link.id } }))).toBe("revoked");
+    expect(await lookup(code)).toBeNull();
+    await expect(activate(code)).rejects.toThrow(PLAN_LINK_INVALID_MESSAGE);
+    await expect(revokePlanLink(adminUid, link.id)).rejects.toThrow("Ссылка не найдена");
+    expect(await prisma.planPayment.count({ where: { companyId: cid } })).toBe(0);
+  });
+
+  it("ссылка, привязанная к компании, недоступна чужой компании", async () => {
+    const { link, code } = await createLink({ companyId: cid });
+    expect(await lookup(code, oidB, cidB)).toBeNull();
+    await expect(
+      activate(code, { actorUserId: oidB, companyId: cidB }),
+    ).rejects.toThrow(PLAN_LINK_INVALID_MESSAGE);
+    expect(await prisma.company.findUniqueOrThrow({ where: { id: cidB } })).toMatchObject({ plan: "trial", paidUntil: null });
+    expect(await prisma.planPayment.count({ where: { companyId: cidB } })).toBe(0);
+
+    await activate(code);
+    expect((await prisma.planLink.findUniqueOrThrow({ where: { id: link.id } })).usedByCompanyId).toBe(cid);
+  });
+
+  it("активировать может только owner компании", async () => {
+    const { code } = await createLink();
+    await expect(
+      activate(code, { actorUserId: wid, actorRole: "warehouse" }),
+    ).rejects.toThrow(PLAN_LINK_NOT_OWNER_MESSAGE);
+    expect(await prisma.planPayment.count({ where: { companyId: cid } })).toBe(0);
+
+    await signIn({ id: wid, companyId: cid, role: "warehouse", name: "wh-a" });
+    const tree = await ActivatePage({ params: Promise.resolve({ code }), searchParams: Promise.resolve({}) });
+    expect(collectText(tree)).toContain("Активировать тариф может только владелец компании.");
+    expect(hasNamedInput(tree, "code")).toBe(false);
+  });
+
+  it("не админ не создаёт и не отзывает ссылки, а также не видит список", async () => {
+    const { link } = await createLink();
+    await expect(createLink({ actorUserId: oid })).rejects.toThrow(BILLING_ADMIN_ONLY_MESSAGE);
+    await expect(revokePlanLink(oid, link.id)).rejects.toThrow(BILLING_ADMIN_ONLY_MESSAGE);
+    await expect(listPlanLinksForAdmin(oid)).rejects.toThrow(BILLING_ADMIN_ONLY_MESSAGE);
+    await expect(listPlanLinksForAdmin(oidB)).rejects.toThrow(BILLING_ADMIN_ONLY_MESSAGE);
+
+    const fdCreate = new FormData();
+    fdCreate.set("plan", "start");
+    fdCreate.set("months", "1");
+    fdCreate.set("amount", "100000");
+    await signIn({ id: oid, companyId: cid, role: "owner", name: "owner-a" });
+    await expect(createPlanLinkAction(fdCreate)).rejects.toThrow(`NEXT_REDIRECT:/tariff?e=${encodeURIComponent(BILLING_ADMIN_ONLY_MESSAGE)}`);
+
+    const fdRevoke = new FormData();
+    fdRevoke.set("linkId", link.id);
+    await expect(revokePlanLinkAction(fdRevoke)).rejects.toThrow(`NEXT_REDIRECT:/tariff?e=${encodeURIComponent(BILLING_ADMIN_ONLY_MESSAGE)}`);
+    expect(await prisma.planLink.count()).toBe(1);
+  });
+
+  it("сдвигает paidUntil от будущей даты и от прошедшей даты так же, как ручное продление", async () => {
+    const now = new Date("2026-12-29T10:00:00.000Z");
+    const future = new Date("2027-02-10T10:00:00.000Z");
+    await setExpiry(future);
+    const linkFuture = await createLink({ months: 2, now });
+    const rFuture = await activate(linkFuture.code, { now });
+    expect(rFuture.paidUntil.toISOString()).toBe(addMonthsClamped(future, 2).toISOString());
+    expect(rFuture.previousPaidUntil?.toISOString()).toBe(future.toISOString());
+
+    const past = new Date(now.getTime() - 10 * DAY_MS);
+    await setExpiry(past);
+    await expect(mv("IN", 1)).rejects.toThrow(BILLING_READONLY_MESSAGE);
+    const linkPast = await createLink({ months: 1, plan: "business", now });
+    const rPast = await activate(linkPast.code, { now });
+    expect(rPast.paidUntil.toISOString()).toBe(addMonthsClamped(now, 1).toISOString());
+    await mv("IN", 4);
+    expect(await qty()).toBe(14);
+  });
+
+  it("код показывается один раз через одноразовый ключ, не попадая в URL и не хранясь в БД", async () => {
+    process.env.PLATFORM_ADMIN_IDS = oid;
+    const { code } = await createLink({ actorUserId: oid });
+    const revealId = issueLinkReveal(oid, code);
+    expect(revealId).not.toContain(code);
+
+    await signIn({ id: oid, companyId: cid, role: "owner", name: "owner-a" });
+    const first = collectText(await TariffPage({ searchParams: Promise.resolve({ linkCreated: revealId }) }));
+    expect(first).toContain(`/activate/${code}`);
+    const second = collectText(await TariffPage({ searchParams: Promise.resolve({ linkCreated: revealId }) }));
+    expect(second).not.toContain(code);
+    expect(consumeLinkReveal(oid, revealId)).toBeNull();
+    expect(JSON.stringify(await prisma.planLink.findMany())).not.toContain(code);
+  });
+
+  it("чужие компании не видят ссылки; админ видит статусы без кода и хэша", async () => {
+    process.env.PLATFORM_ADMIN_IDS = oid;
+    const { link, code } = await createLink({ actorUserId: oid, companyId: cidB });
+    const tokenHash = (await prisma.planLink.findUniqueOrThrow({ where: { id: link.id } })).tokenHash;
+
+    const adminList = await listPlanLinksForAdmin(oid);
+    expect(adminList).toHaveLength(1);
+    expect(adminList[0]).toMatchObject({ id: link.id, status: "pending", companyId: cidB });
+    expect(JSON.stringify(adminList)).not.toContain(code);
+    expect(JSON.stringify(adminList)).not.toContain(tokenHash);
+
+    await signIn({ id: oid, companyId: cid, role: "owner", name: "owner-a" });
+    const adminTree = collectText(await TariffPage({ searchParams: Promise.resolve({}) }));
+    expect(adminTree).toContain("Ожидает");
+    expect(adminTree).not.toContain(code);
+    expect(adminTree).not.toContain(tokenHash);
+
+    process.env.PLATFORM_ADMIN_IDS = "";
+    const ownerTree = collectText(await TariffPage({ searchParams: Promise.resolve({}) }));
+    expect(ownerTree).not.toContain("Ожидает");
+    expect(ownerTree).not.toContain(code);
+    expect(ownerTree).not.toContain("Ссылки активации тарифа");
+  });
+
+  it("не вошедшего отправляет на вход с возвратом, а после входа возвращает на /activate/<код>", async () => {
+    const { code } = await createLink();
+    await expect(
+      ActivatePage({ params: Promise.resolve({ code }), searchParams: Promise.resolve({}) }),
+    ).rejects.toThrow(`NEXT_REDIRECT:/login?next=${encodeURIComponent(`/activate/${code}`)}`);
+
+    await prisma.user.update({ where: { id: oid }, data: { passwordHash: await bcrypt.hash("secret123", 4) } });
+    const fd = new FormData();
+    fd.set("phone", "1");
+    fd.set("password", "secret123");
+    fd.set("next", `/activate/${code}`);
+    await expect(loginAction(fd)).rejects.toThrow(`NEXT_REDIRECT:/activate/${code}`);
+
+    await signIn({ id: oid, companyId: cid, role: "owner", name: "owner-a" });
+    const tree = collectText(await ActivatePage({ params: Promise.resolve({ code }), searchParams: Promise.resolve({}) }));
+    expect(tree.includes("Активация тарифа по ссылке")).toBe(true);
+    expect(tree.includes("Промо по ссылке")).toBe(true);
+  });
+
+  it("ограничение неудачных попыток по IP и пользователю без утечки существования кода", async () => {
+    const { code } = await createLink();
+    for (let i = 0; i < 8; i++) {
+      await expect(activate("not-a-real-link-code-000000000000000000000", { ip }))
+        .rejects.toThrow(PLAN_LINK_INVALID_MESSAGE);
+    }
+    // Даже верный код после исчерпания лимита отклоняется тем же сообщением о переборе.
+    await expect(activate(code, { ip })).rejects.toThrow(PLAN_LINK_TOO_MANY_MESSAGE);
+    // Другой IP, но тот же пользователь тоже заблокирован.
+    await expect(activate(code, { ip: "198.51.100.20" })).rejects.toThrow(PLAN_LINK_TOO_MANY_MESSAGE);
+    expect(await prisma.planPayment.count({ where: { companyId: cid } })).toBe(0);
   });
 });

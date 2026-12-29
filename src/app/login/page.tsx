@@ -15,6 +15,10 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   if (u) redirect("/dashboard");
   const locale = await getLocale();
   const d = dict[locale].auth;
+  const sp = await searchParams;
+  const rawNext = typeof sp.next === "string" ? sp.next : "";
+  // Возврат после входа только на локальный путь (например, /activate/<код>).
+  const next = rawNext.startsWith("/") && !rawNext.startsWith("//") && !/[\\\r\n]/.test(rawNext) ? rawNext : "";
 
   return (
     <div className="auth-wrap">
@@ -36,6 +40,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
           </p>
           <Flash sp={searchParams} />
           <form action={loginAction} className="form">
+            {next ? <input type="hidden" name="next" value={next} /> : null}
             <div className="field">
               <label htmlFor="phone">{d.phone}</label>
               <input

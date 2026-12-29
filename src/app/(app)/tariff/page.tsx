@@ -5,9 +5,18 @@ import { need } from "@/lib/session";
 import { getLocale } from "@/lib/locale";
 import { dict } from "@/lib/i18n";
 import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/format";
-import { extendCompanyPlanAction } from "@/app/actions";
+import { createPlanLinkAction, extendCompanyPlanAction } from "@/app/actions";
 import { Flash, type SP } from "@/components/flash";
 import { Badge, Empty, Notice, PageHead } from "@/components/ui";
+import { CopyLinkButton } from "@/components/copy-link-button";
+import { RevokeLinkButton } from "@/components/revoke-link-button";
+import {
+  consumeLinkReveal,
+  LINK_PLANS,
+  listPlanLinksForAdmin,
+  PLAN_LINK_TTL_DAYS,
+  type PlanLinkStatus,
+} from "@/lib/plan-links";
 import {
   BILLING_CONTACTS_ENV,
   isMissingBillingColumnError,
@@ -63,8 +72,19 @@ export default async function TariffPage({
   const contacts = String(process.env[BILLING_CONTACTS_ENV] ?? "").trim();
   const admin = isPlatformAdmin(u.id);
 
-  // Список компаний для продления формируется только для PLATFORM_ADMIN_IDS.
+  // Список компаний для продления и ссылок формируется только для PLATFORM_ADMIN_IDS.
   const allCompanies = admin ? await listCompaniesForBillingAdmin(u.id) : [];
+  const revealedCode =
+    admin && typeof sp.linkCreated === "string" ? consumeLinkReveal(u.id, sp.linkCreated) : null;
+  const links = admin ? await listPlanLinksForAdmin(u.id) : [];
+
+  const statusText = (s: PlanLinkStatus) =>
+    s === "pending" ? d.linkStatusPending
+      : s === "used" ? d.linkStatusUsed
+        : s === "expired" ? d.linkStatusExpired
+          : d.linkStatusRevoked;
+  const statusTone = (s: PlanLinkStatus): "success" | "neutral" | "warn" | "danger" =>
+    s === "pending" ? "success" : s === "used" ? "neutral" : s === "expired" ? "warn" : "danger";
 
   const requestedCompany = typeof sp.company === "string" ? sp.company : "";
   const selectedCompanyId =
@@ -144,6 +164,7 @@ export default async function TariffPage({
           </section>
 
           {admin ? (
+            <>
             <section className="card">
               <div className="card-head">
                 <div>
@@ -223,6 +244,146 @@ export default async function TariffPage({
                 </form>
               </div>
             </section>
+
+            {revealedCode ? (
+              <section className="card card-pad">
+                <div className="section-title" style={{ margin: "0 0 10px" }}>
+                  <h2>{d.linksTitle}</h2>
+                </div>
+                <p className="small">{d.linkCreatedTitle}</p>
+                <div className="notice" style={{ margin: "10px 0 12px", wordBreak: "break-all" }}>
+                  <code>{`/activate/${revealedCode}`}</code>
+                </div>
+                <CopyLinkButton
+                  path={`/activate/${revealedCode}`}
+                  label={d.linkCopy}
+                  copiedLabel={d.linkCopied}
+                />
+              </section>
+            ) : null}
+
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <h2>{d.linksTitle}</h2>
+                  <p>{d.linksLead}</p>
+                </div>
+              </div>
+              <div className="card-body">
+                <form action={createPlanLinkAction} className="form">
+                  <div className="form-row">
+                    <div className="field">
+                      <label>{d.linkPlanLabel}</label>
+                      <select className="select" name="plan" defaultValue="start" required>
+                        {LINK_PLANS.map((p) => (
+                          <option key={p} value={p}>{planLabel(p, locale)}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>{d.linkMonthsLabel}</label>
+                      <input
+                        className="input"
+                        name="months"
+                        type="number"
+                        min={1}
+                        max={120}
+                        step={1}
+                        defaultValue={1}
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div className="form-row">
+                    <div className="field">
+                      <label>{d.linkAmountLabel}</label>
+                      <input
+                        className="input"
+                        name="amount"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="150000"
+                        required
+                      />
+                    </div>
+                    <div className="field">
+                      <label>{d.linkCompanyLabel}</label>
+                      <select className="select" name="companyId" defaultValue="">
+                        <option value="">{d.linkAnyCompany}</option>
+                        {allCompanies.map((c) => (
+                          <option key={c.id} value={c.id}>{c.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label>{d.linkNoteLabel}</label>
+                    <input className="input" name="note" type="text" maxLength={500} />
+                  </div>
+                  <p className="small muted">{d.linkLifetimeHint} ({PLAN_LINK_TTL_DAYS})</p>
+                  <div>
+                    <button className="btn btn-primary" type="submit">{d.linkSubmit}</button>
+                  </div>
+                </form>
+              </div>
+            </section>
+
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <h2>{d.linksTitle}</h2>
+                </div>
+              </div>
+              {links.length === 0 ? (
+                <Empty title={d.linksEmpty} icon="link" />
+              ) : (
+                <div className="table-wrap cards-mobile">
+                  <table className="table-cards">
+                    <thead>
+                      <tr>
+                        <th>{d.linksColPlan}</th>
+                        <th className="right">{d.linksColMonths}</th>
+                        <th className="right">{d.linksColAmount}</th>
+                        <th>{d.linksColCompany}</th>
+                        <th>{d.linksColStatus}</th>
+                        <th>{d.linksColExpires}</th>
+                        <th>{d.linksColCreated}</th>
+                        <th>{d.linksColActions}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {links.map((link) => (
+                        <tr key={link.id}>
+                          <td data-label={d.linksColPlan}>{planLabel(link.plan, locale)}</td>
+                          <td data-label={d.linksColMonths} className="right num">{link.months}</td>
+                          <td data-label={d.linksColAmount} className="right num">{fmtMoney(link.amount, locale)}</td>
+                          <td data-label={d.linksColCompany}>
+                            {link.companyName ?? link.usedByCompanyName ?? d.linkAnyCompany}
+                          </td>
+                          <td data-label={d.linksColStatus}>
+                            <Badge tone={statusTone(link.status)}>{statusText(link.status)}</Badge>
+                          </td>
+                          <td data-label={d.linksColExpires} className="nowrap">{fmtDate(link.expiresAt, locale)}</td>
+                          <td data-label={d.linksColCreated} className="nowrap">{fmtDateTime(link.createdAt, locale)}</td>
+                          <td data-label={d.linksColActions}>
+                            {link.status === "pending" ? (
+                              <RevokeLinkButton
+                                linkId={link.id}
+                                title={d.linkRevokeTitle}
+                                description={d.linkRevokeDescription}
+                                confirmLabel={d.linkRevoke}
+                                cancelLabel={d.linkCancel}
+                              />
+                            ) : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+            </>
           ) : null}
         </div>
 
