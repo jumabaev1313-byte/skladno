@@ -17,11 +17,27 @@ import { notifyLowStockAfterMove } from "@/lib/alerts";
 import { tooManyAttempts, registerFailedAttempt, clearAttempts } from "@/lib/ratelimit";
 import { createBindCode } from "@/lib/telegram-links";
 import { consumeLoginToken, safeRedirect } from "@/lib/login-tokens";
+import { getClientIp } from "@/lib/request-ip";
+import {
+  activatePlanLink,
+  createPlanLink,
+  revokePlanLink,
+} from "@/lib/plan-links";
+import {
+  assertBillingAllowsWrite,
+  BILLING_ADMIN_ONLY_MESSAGE,
+  extendPlanManually,
+  isPlatformAdmin,
+  trialPaidUntil,
+} from "@/lib/billing";
+import { logAdminAction } from "@/lib/admin-guard";
+import { createExpense } from "@/lib/admin-actions";
+import { localDateToUtc } from "@/lib/admin-metrics";
 
 const t = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
 const safeBack = (value: string, fallback: string) =>
-  value.startsWith("/") && !value.startsWith("//") ? value : fallback;
+  value.startsWith("/") && !value.startsWith("//") && !/[\\\r\n]/.test(value) ? value : fallback;
 
 // `back` может уже содержать query (например, /new?type=in).
 function withQuery(base: string, key: string, value: string) {
@@ -103,7 +119,12 @@ export async function registerAction(f: FormData) {
     if (await prisma.user.findFirst({ where: { phone: { in: phoneVariants(phone) } } }))
       throw new AppError("Этот телефон уже зарегистрирован");
     const c = await prisma.company.create({
-      data: { name: company, users: { create: { name, phone, passwordHash: await bcrypt.hash(pw, 10), role: "owner" } } },
+      data: {
+        name: company,
+        plan: "trial",
+        paidUntil: trialPaidUntil(),
+        users: { create: { name, phone, passwordHash: await bcrypt.hash(pw, 10), role: "owner" } },
+      },
       include: { users: true },
     });
     const u = c.users[0];
@@ -114,10 +135,13 @@ export async function registerAction(f: FormData) {
 export async function loginAction(f: FormData) {
   const phoneRaw = t(f, "phone");
   const key = phoneKey(phoneRaw);
+  // Возврат на /activate/<код> после входа (только локальные пути).
+  const next = safeBack(t(f, "next"), "/dashboard");
+  const loginBack = next === "/dashboard" ? "/login" : withQuery("/login", "next", next);
   if (tooManyAttempts(key)) {
-    redirect(`/login?e=${encodeURIComponent("Слишком много попыток. Попробуйте через 10 минут")}`);
+    redirect(withQuery(loginBack, "e", "Слишком много попыток. Попробуйте через 10 минут"));
   }
-  return run("/login", async () => {
+  return run(loginBack, async () => {
     const user = await prisma.user.findFirst({ where: { phone: { in: phoneVariants(phoneRaw) } } });
     const valid = user?.passwordHash ? await bcrypt.compare(t(f, "password"), user.passwordHash) : false;
     if (!user || !valid) {
@@ -126,7 +150,63 @@ export async function loginAction(f: FormData) {
     }
     clearAttempts(key);
     await setSession({ id: user.id, companyId: user.companyId, role: user.role, name: user.name });
-  }, "/dashboard");
+  }, next);
+}
+
+export type CreatePlanLinkActionState = { code: string | null; error: string | null };
+
+// Создание одноразовой ссылки активации: только PLATFORM_ADMIN_IDS.
+// Код возвращается только в состоянии действия (без URL/логов/БД) и показывается один раз в клиентском компоненте.
+export async function createPlanLinkAction(
+  _prev: CreatePlanLinkActionState,
+  f: FormData,
+): Promise<CreatePlanLinkActionState> {
+  try {
+    const u = await need();
+    denyDemo(u.role);
+    if (!isPlatformAdmin(u.id)) throw new AppError(BILLING_ADMIN_ONLY_MESSAGE);
+    const { code, link } = await createPlanLink({
+      actorUserId: u.id,
+      plan: t(f, "plan"),
+      months: asInt(t(f, "months"), NaN),
+      amount: asMoney(t(f, "amount")),
+      note: t(f, "note") || null,
+      companyId: t(f, "companyId") || null,
+    });
+    logAdminAction({ actorUserId: u.id, action: "plan_link.create", target: link.id, meta: { plan: link.plan, months: link.months } });
+    return { code, error: null };
+  } catch (e) {
+    if (e instanceof AppError) return { code: null, error: e.message };
+    throw e;
+  }
+}
+
+export async function revokePlanLinkAction(f: FormData) {
+  const u = await need();
+  const back = safeBack(t(f, "back"), "/admin/links");
+  return run(back, async () => {
+    denyDemo(u.role);
+    if (!isPlatformAdmin(u.id)) throw new AppError(BILLING_ADMIN_ONLY_MESSAGE);
+    const linkId = t(f, "linkId");
+    await revokePlanLink(u.id, linkId);
+    logAdminAction({ actorUserId: u.id, action: "plan_link.revoke", target: linkId });
+  }, withQuery(back, "ok", "Ссылка отозвана / Havola bekor qilindi"));
+}
+
+export async function activatePlanLinkAction(f: FormData) {
+  const u = await need();
+  const rawCode = t(f, "code");
+  const ip = await getClientIp();
+  const back = rawCode ? `/activate/${encodeURIComponent(rawCode)}` : "/tariff";
+  return run(back, async () => {
+    await activatePlanLink({
+      code: rawCode,
+      actorUserId: u.id,
+      companyId: u.companyId,
+      actorRole: u.role,
+      ip,
+    });
+  }, withQuery("/tariff", "ok", "Тариф активирован / Tarif faollashtirildi"));
 }
 
 export async function logoutAction() {
@@ -427,6 +507,7 @@ export async function addOrderAction(f: FormData) {
   const u = await need();
   return run("/orders", async () => {
     allow(u.role, ["owner", "manager"]);
+    await assertBillingAllowsWrite(u.companyId);
     const client = t(f, "clientName");
     if (!client) throw new AppError("Укажите имя клиента");
     const number = t(f, "number") || (await nextOrderNumber(u.companyId));
@@ -450,6 +531,7 @@ export async function updateOrderAction(f: FormData) {
   const back = id ? `/orders/${id}` : "/orders";
   return run(back, async () => {
     allow(u.role, ["owner", "manager"]);
+    await assertBillingAllowsWrite(u.companyId);
     const number = t(f, "number");
     const client = t(f, "clientName");
     if (!number || !client) throw new AppError("Укажите номер заказа и клиента");
@@ -493,6 +575,7 @@ export async function setOrderStatusAction(f: FormData) {
   const id = t(f, "orderId");
   return run(`/orders/${id}`, async () => {
     allow(u.role, ["owner", "manager"]);
+    await assertBillingAllowsWrite(u.companyId);
     const status = t(f, "status");
     if (!ORDER_STATUSES.includes(status as (typeof ORDER_STATUSES)[number])) throw new AppError("Некорректный статус / Noto'g'ri status");
     const r = await prisma.order.updateMany({ where: { id, companyId: u.companyId }, data: { status } });
@@ -684,6 +767,71 @@ export async function updatePlanAction(f: FormData) {
       throw new AppError("План должен быть целым числом в сумах");
     await prisma.company.update({ where: { id: u.companyId }, data: { planInMonth: planIn, planOutMonth: planOut } });
   }, "/reports?ok=" + encodeURIComponent("План месяца сохранён"));
+}
+
+// Ручное продление тарифа: проверка прав на сервере — userId должен быть в PLATFORM_ADMIN_IDS,
+// роль внутри компании (owner/warehouse/...) не даёт права продлевать тариф.
+export async function extendCompanyPlanAction(f: FormData) {
+  const u = await need();
+  const companyId = t(f, "companyId");
+  const rawBack = t(f, "back");
+  const back = rawBack
+    ? safeBack(rawBack, "/admin/companies")
+    : companyId
+      ? `/admin/companies?company=${encodeURIComponent(companyId)}`
+      : "/admin/companies";
+
+  return run(
+    back,
+    async () => {
+      denyDemo(u.role);
+      if (!isPlatformAdmin(u.id)) throw new AppError(BILLING_ADMIN_ONLY_MESSAGE);
+      const operationId = safeOperationId(t(f, "operationId"));
+      const plan = t(f, "plan");
+      const months = asInt(t(f, "months"), NaN);
+      await extendPlanManually({
+        actorUserId: u.id,
+        companyId,
+        plan,
+        months,
+        amount: asMoney(t(f, "amount")),
+        method: t(f, "method"),
+        note: t(f, "note") || null,
+        operationId,
+      });
+      logAdminAction({ actorUserId: u.id, action: "billing.extend", target: companyId, meta: { plan, months } });
+    },
+    withQuery(back, "ok", "Тариф продлён / Tarif uzaytirildi"),
+  );
+}
+
+// Разрешаем отрицательную сумму: исправление ошибки — только новой записью (таблица append-only).
+const asSignedMoney = (value: string) => {
+  const cleaned = value.replace(/[^\d-]/g, "");
+  const negative = cleaned.startsWith("-");
+  const digits = cleaned.replace(/[^\d]/g, "");
+  if (!digits) return NaN;
+  const n = Number(digits);
+  if (!Number.isSafeInteger(n)) return NaN;
+  return negative ? -n : n;
+};
+
+export async function createExpenseAction(f: FormData) {
+  const u = await need();
+  const back = safeBack(t(f, "back"), "/admin/finance");
+  return run(back, async () => {
+    denyDemo(u.role);
+    if (!isPlatformAdmin(u.id)) throw new AppError(BILLING_ADMIN_ONLY_MESSAGE);
+    const dateStr = t(f, "date");
+    const date = dateStr
+      ? localDateToUtc(dateStr) ?? (() => { throw new AppError("Некорректная дата"); })()
+      : new Date();
+    const category = t(f, "category");
+    const amount = asSignedMoney(t(f, "amount"));
+    const note = t(f, "note") || null;
+    const row = await createExpense({ actorUserId: u.id, date, category, amount, note });
+    logAdminAction({ actorUserId: u.id, action: "expense.create", target: row.id, meta: { category, amount } });
+  }, withQuery(back, "ok", "Расход записан"));
 }
 
 export type ImportRowInput = {

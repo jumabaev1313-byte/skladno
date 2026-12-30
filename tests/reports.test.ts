@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { execSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { prisma } from "../src/lib/db";
 import {
   dueReport,
@@ -13,11 +14,13 @@ const TZ = "Asia/Tashkent";
 // Ташкент = UTC+5, поэтому 06:00 UTC — это 11:00 местного времени.
 const local = (iso: string) => new Date(iso);
 
-beforeAll(() => {
-  execSync("npx prisma db push --skip-generate --force-reset", {
-    env: { ...process.env, DATABASE_URL: "file:./test.db" },
-    stdio: "pipe",
-  });
+// Неблокирующий запуск: execSync на медленном диске блокирует event loop воркера и рвёт RPC vitest.
+beforeAll(async () => {
+  await promisify(execFile)(
+    process.execPath,
+    ["node_modules/prisma/build/index.js", "db", "push", "--skip-generate", "--force-reset"],
+    { env: { ...process.env, DATABASE_URL: "file:./test.db" }, windowsHide: true },
+  );
 });
 
 beforeEach(async () => {

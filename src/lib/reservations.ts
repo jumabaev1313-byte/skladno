@@ -1,4 +1,5 @@
 import { prisma } from "./db";
+import { assertBillingAllowsWrite } from "./billing";
 import {
   AppError,
   ACTIVE_ORDER_STATUSES,
@@ -124,6 +125,7 @@ export async function upsertOrderItem(input: {
   quantity: number;
 }) {
   const { companyId, orderId, productId, quantity } = input;
+  await assertBillingAllowsWrite(companyId);
   if (!Number.isSafeInteger(quantity) || quantity <= 0) {
     throw new AppError("Количество позиции должно быть целым числом больше нуля / Pozitsiya miqdori butun son bo'lishi kerak");
   }
@@ -141,6 +143,7 @@ export async function upsertOrderItem(input: {
 }
 
 export async function releaseOrderReservations(input: { companyId: string; orderId: string }) {
+  await assertBillingAllowsWrite(input.companyId);
   const order = await prisma.order.findFirst({
     where: { id: input.orderId, companyId: input.companyId },
     select: { id: true },
@@ -161,6 +164,7 @@ export async function upsertReservation(input: {
     throw new AppError("Количество резерва должно быть целым числом больше нуля / Reserv miqdori butun son bo'lishi kerak");
   }
   return prisma.$transaction(async (tx) => {
+    await assertBillingAllowsWrite(companyId, tx);
     await lockStockForUpdate(tx, productId);
     await lockReservationRowsForUpdate(tx, companyId, productId);
 
@@ -198,6 +202,7 @@ export async function upsertReservation(input: {
 }
 
 export async function deleteReservation(input: { companyId: string; reservationId: string }) {
+  await assertBillingAllowsWrite(input.companyId);
   const r = await prisma.reservation.deleteMany({
     where: { id: input.reservationId, companyId: input.companyId },
   });

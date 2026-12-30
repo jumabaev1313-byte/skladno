@@ -18,6 +18,10 @@ model Company {
   id            String     @id @default(cuid())
   name          String
   language      String     @default("ru")
+  // Billing: trial/start/business/pro. paidUntil = NULL means no term restrictions.
+  plan          String     @default("trial")
+  paidUntil     DateTime?
+  billingNote   String?
   morningReport Boolean    @default(true)
   reportTime    String     @default("09:00")
   lastReportAt  DateTime?
@@ -44,6 +48,9 @@ model Company {
   orderItems    OrderItem[]
   unitConversions UnitConversion[]
   backupLogs    BackupLog[]
+  planPayments  PlanPayment[]
+  planLinks     PlanLink[]    @relation("PlanLinkCompany")
+  usedPlanLinks PlanLink[]    @relation("PlanLinkUsedByCompany")
 }
 
 model User {
@@ -324,4 +331,58 @@ model TelegramState {
   telegramId String   @id
   data       String
   updatedAt  DateTime @updatedAt
+}
+
+// Append-only journal of manual plan payments/extensions (never updated or deleted).
+model PlanPayment {
+  id          String   @id @default(cuid())
+  companyId   String
+  plan        String
+  months      Int
+  amount      Int
+  method      String
+  note        String?
+  operationId String?
+  createdBy   String
+  createdAt   DateTime @default(now())
+  company     Company  @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, operationId])
+  @@index([companyId, createdAt])
+}
+
+// Одноразовые ссылки активации тарифа: в базе только SHA-256 хэш кода, не сам код.
+model PlanLink {
+  id              String    @id @default(cuid())
+  tokenHash       String    @unique
+  plan            String
+  months          Int
+  amount          Int
+  note            String?
+  companyId       String?
+  expiresAt       DateTime
+  usedAt          DateTime?
+  usedByCompanyId String?
+  revokedAt       DateTime?
+  createdBy       String
+  createdAt       DateTime  @default(now())
+  company         Company?  @relation("PlanLinkCompany", fields: [companyId], references: [id])
+  usedByCompany   Company?  @relation("PlanLinkUsedByCompany", fields: [usedByCompanyId], references: [id])
+
+  @@index([createdAt])
+  @@index([companyId])
+}
+
+// Append-only журнал расходов платформы (never updated or deleted; corrections are negative rows).
+model Expense {
+  id        String   @id @default(cuid())
+  date      DateTime
+  category  String
+  amount    Int
+  note      String?
+  createdBy String
+  createdAt DateTime @default(now())
+
+  @@index([date])
+  @@index([createdAt])
 }

@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { Bot, InlineKeyboard, type Context } from "grammy";
 import { prisma } from "../src/lib/db";
 import { addMovement, AppError, DuplicateOperationError } from "../src/lib/movements";
+import { BillingReadOnlyError } from "../src/lib/errors";
+import { isPlanExpired } from "../src/lib/billing";
 import { getAvailableStockMap } from "../src/lib/reservations";
 import { notifyLowStockAfterMove } from "../src/lib/alerts";
 import { appUrl, sendTelegram } from "../src/lib/telegram";
@@ -143,6 +145,9 @@ const ru = {
   reportOrders: "Активных заказов",
   reportRestock: "Пора пополнить:",
   reportFine: "Все запасы в норме.",
+  billingExpired:
+    "Срок тарифа истёк. Бот работает в режиме «только просмотр»: доступны остатки и поиск товара. " +
+    "Приход, расход и другие изменения заблокированы до продления тарифа. Для продления откройте раздел «Тариф» в веб-кабинете.",
 };
 
 type Dict = typeof ru;
@@ -213,6 +218,9 @@ const uz: Dict = {
   reportOrders: "Faol buyurtmalar",
   reportRestock: "Zaxirani to‘ldiring:",
   reportFine: "Barcha zaxiralar joyida.",
+  billingExpired:
+    "Tarif muddati tugadi. Bot «faqat ko‘rish» rejimida ishlaydi: qoldiqlar va tovar qidiruvi ochiq. " +
+    "Kirim, chiqim va boshqa o‘zgarishlar tarif uzaytguncha bloklangan. Uzaytirish uchun veb-kabinetdagi «Tarif» bo‘limini oching.",
 };
 
 const S: Record<Lang, Dict> = { ru, uz };
@@ -248,26 +256,36 @@ const canIssue = (role: string) => ["owner", "warehouse", "production", "manager
 
 const cut = (text: string, max = 60) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
-function menu(lang: Lang) {
+function menu(lang: Lang, readOnly = false) {
   const s = S[lang];
-  return new InlineKeyboard()
-    .text(s.stock, "m:stock").row()
-    .text(s.in, "m:in")
-    .text(s.out, "m:out").row()
+  const kb = new InlineKeyboard().text(s.stock, "m:stock").row();
+  if (!readOnly) kb.text(s.in, "m:in").text(s.out, "m:out").row();
+  return kb
     .text(s.search, "m:find").row()
     .text(s.cabinet, "m:cabinet").row()
     .text(s.switchAccount, "acc:list")
     .text(s.logoutBtn, "acc:logout");
 }
 
-const mainMenu = (ctx: Context, text: string, lang: Lang) =>
-  ctx.reply(text, { reply_markup: menu(lang) });
+const isReadOnlyCompany = (user: NonNullable<Awaited<ReturnType<typeof userOf>>>) =>
+  isPlanExpired(user.company.paidUntil);
+
+const mainMenu = (ctx: Context, text: string, lang: Lang, readOnly = false) =>
+  ctx.reply(text, { reply_markup: menu(lang, readOnly) });
+
+async function denyExpiredWrite(ctx: Context, user: NonNullable<Awaited<ReturnType<typeof userOf>>>) {
+  if (!isReadOnlyCompany(user)) return false;
+  if (ctx.from) await clearState(String(ctx.from.id));
+  await ctx.reply(S[langOf(user)].billingExpired, { reply_markup: menu(langOf(user), true) });
+  return true;
+}
 
 const PAGE = 8;
 
 async function sendProducts(ctx: Context, user: NonNullable<Awaited<ReturnType<typeof userOf>>>, type: MoveType, page = 0) {
   const lang = langOf(user);
   const s = S[lang];
+  if (await denyExpiredWrite(ctx, user)) return;
   const where = { companyId: user.companyId, isArchived: false };
   const total = await prisma.product.count({ where });
   if (total === 0) return mainMenu(ctx, s.empty, lang);
@@ -427,9 +445,10 @@ async function sendStock(ctx: Context, user: NonNullable<Awaited<ReturnType<type
     include: { stock: true },
     orderBy: { name: "asc" },
   });
+  const readOnly = isReadOnlyCompany(user);
   if (products.length === 0) {
-    if (edit) return editOrReply(ctx, s.empty, menu(lang), true);
-    return mainMenu(ctx, s.empty, lang);
+    if (edit) return editOrReply(ctx, s.empty, menu(lang, readOnly), true);
+    return mainMenu(ctx, s.empty, lang, readOnly);
   }
 
   const availableMap = await getAvailableStockMap(user.companyId, products.map((p) => p.id));
@@ -454,7 +473,7 @@ async function sendStock(ctx: Context, user: NonNullable<Awaited<ReturnType<type
   const chunks = splitLines(rows.map((row) => row.line));
   for (let i = 0; i < chunks.length; i += 1) {
     const text = i === 0 ? `${s.stockTitle} · ${products.length}\n\n${chunks[i]}` : chunks[i];
-    const keyboard = i === chunks.length - 1 ? menu(lang) : undefined;
+    const keyboard = i === chunks.length - 1 ? menu(lang, readOnly) : undefined;
     if (edit && i === 0) {
       const res = await editOrReply(ctx, text, keyboard, true);
       if (res === "not_modified") return "not_modified";
@@ -533,7 +552,7 @@ bot.command("start", async (ctx) => {
       const user = await activateLink(ctx.from.id, bound.id);
       if (!user) return ctx.reply(S.ru.codeBad);
       const lang = langOf(user);
-      return mainMenu(ctx, S[lang].loggedIn(user.name, user.company.name, roleName(lang, user.role)), lang);
+      return mainMenu(ctx, S[lang].loggedIn(user.name, user.company.name, roleName(lang, user.role)), lang, isReadOnlyCompany(user));
     }
 
     // 2) Обычное приглашение нового сотрудника.
@@ -566,13 +585,13 @@ bot.command("start", async (ctx) => {
 
     const user = await activateLink(ctx.from.id, created.id);
     if (!user) return ctx.reply(S[lang].codeBad);
-    return mainMenu(ctx, S[lang].loggedIn(user.name, user.company.name, roleName(lang, user.role)), lang);
+    return mainMenu(ctx, S[lang].loggedIn(user.name, user.company.name, roleName(lang, user.role)), lang, isReadOnlyCompany(user));
   }
 
   const known = await userOf(ctx.from.id);
   if (known) {
     const lang = langOf(known);
-    return mainMenu(ctx, whoamiText(lang, known), lang);
+    return mainMenu(ctx, whoamiText(lang, known), lang, isReadOnlyCompany(known));
   }
 
   const accounts = await accountsOf(ctx.from.id);
@@ -584,7 +603,7 @@ bot.command(["menu", "help"], async (ctx) => {
   const user = ctx.from ? await userOf(ctx.from.id) : null;
   if (!user) return ctx.reply(S.ru.startHelp);
   const lang = langOf(user);
-  return mainMenu(ctx, S[lang].choose, lang);
+  return mainMenu(ctx, S[lang].choose, lang, isReadOnlyCompany(user));
 });
 
 bot.command(["stock", "ostatki", "qoldiq"], async (ctx) => {
@@ -596,6 +615,7 @@ bot.command(["stock", "ostatki", "qoldiq"], async (ctx) => {
 bot.command(["in", "prihod", "qabul"], async (ctx) => {
   const user = ctx.from ? await userOf(ctx.from.id) : null;
   if (!user) return ctx.reply(S.ru.startHelp);
+  if (await denyExpiredWrite(ctx, user)) return;
   if (!canReceive(user.role)) return ctx.reply(S[langOf(user)].noAccess);
   return sendProducts(ctx, user, "IN");
 });
@@ -603,6 +623,7 @@ bot.command(["in", "prihod", "qabul"], async (ctx) => {
 bot.command(["out", "rashod", "chiqim"], async (ctx) => {
   const user = ctx.from ? await userOf(ctx.from.id) : null;
   if (!user) return ctx.reply(S.ru.startHelp);
+  if (await denyExpiredWrite(ctx, user)) return;
   if (!canIssue(user.role)) return ctx.reply(S[langOf(user)].noAccess);
   return sendProducts(ctx, user, "OUT");
 });
@@ -630,14 +651,14 @@ bot.command(["cancel", "otmena", "bekor"], async (ctx) => {
   const user = ctx.from ? await userOf(ctx.from.id) : null;
   if (!user) return ctx.reply(S.ru.startHelp);
   const lang = langOf(user);
-  return mainMenu(ctx, S[lang].choose, lang);
+  return mainMenu(ctx, S[lang].choose, lang, isReadOnlyCompany(user));
 });
 
 bot.command(["whoami", "account", "akkaunt"], async (ctx) => {
   const user = ctx.from ? await userOf(ctx.from.id) : null;
   if (!user) return ctx.reply(S.ru.startHelp);
   const lang = langOf(user);
-  return mainMenu(ctx, whoamiText(lang, user), lang);
+  return mainMenu(ctx, whoamiText(lang, user), lang, isReadOnlyCompany(user));
 });
 
 bot.command(["switch", "almashtirish"], async (ctx) => {
@@ -686,7 +707,7 @@ bot.callbackQuery("m:cancel", async (ctx) => {
   const user = await userOf(ctx.from.id);
   if (!user) return ctx.reply(S.ru.startHelp);
   const lang = langOf(user);
-  return mainMenu(ctx, S[lang].choose, lang);
+  return mainMenu(ctx, S[lang].choose, lang, isReadOnlyCompany(user));
 });
 
 bot.callbackQuery("m:stock", async (ctx) => {
@@ -708,6 +729,7 @@ bot.callbackQuery("m:in", async (ctx) => {
   await ctx.answerCallbackQuery().catch(() => undefined);
   const user = await userOf(ctx.from.id);
   if (!user) return ctx.reply(S.ru.startHelp);
+  if (await denyExpiredWrite(ctx, user)) return;
   if (!canReceive(user.role)) return ctx.reply(S[langOf(user)].noAccess);
   return sendProducts(ctx, user, "IN");
 });
@@ -716,6 +738,7 @@ bot.callbackQuery("m:out", async (ctx) => {
   await ctx.answerCallbackQuery().catch(() => undefined);
   const user = await userOf(ctx.from.id);
   if (!user) return ctx.reply(S.ru.startHelp);
+  if (await denyExpiredWrite(ctx, user)) return;
   if (!canIssue(user.role)) return ctx.reply(S[langOf(user)].noAccess);
   return sendProducts(ctx, user, "OUT");
 });
@@ -774,6 +797,7 @@ bot.callbackQuery(/^acc:(?!list$|logout$)(.+)$/, async (ctx) => {
     ctx,
     S[lang].switchDone(user.name, user.company.name, roleName(lang, user.role)),
     lang,
+    isReadOnlyCompany(user),
   );
 });
 
@@ -794,10 +818,12 @@ bot.callbackQuery(/^f:(.+)$/, async (ctx) => {
     `${product.name}${product.code ? ` · ${product.code}` : ""}`,
     `${qty} ${product.unit}${product.minStock > 0 ? ` · ${s.min} ${product.minStock}` : ""}`,
   ];
+  const readOnly = isReadOnlyCompany(user);
   const kb = new InlineKeyboard();
-  if (canReceive(user.role)) kb.text(`📥 ${s.in}`, `p:in:${product.id}`);
-  if (canIssue(user.role)) kb.text(`📤 ${s.out}`, `p:out:${product.id}`);
-  kb.row().text(s.cancel, "m:cancel");
+  if (!readOnly && canReceive(user.role)) kb.text(`📥 ${s.in}`, `p:in:${product.id}`);
+  if (!readOnly && canIssue(user.role)) kb.text(`📤 ${s.out}`, `p:out:${product.id}`);
+  if (!readOnly) kb.row();
+  kb.text(s.cancel, "m:cancel");
   return ctx.reply(lines.join("\n"), { reply_markup: kb });
 });
 
@@ -808,6 +834,7 @@ bot.callbackQuery(/^s:(in|out)$/, async (ctx) => {
   const lang = langOf(user);
   const s = S[lang];
   const type: MoveType = ctx.match[1] === "in" ? "IN" : "OUT";
+  if (await denyExpiredWrite(ctx, user)) return;
   if ((type === "IN" && !canReceive(user.role)) || (type === "OUT" && !canIssue(user.role))) {
     return ctx.reply(s.noAccess);
   }
@@ -820,6 +847,7 @@ bot.callbackQuery(/^pg:(in|out):(\d+)$/, async (ctx) => {
   const user = await userOf(ctx.from.id);
   if (!user) return ctx.reply(S.ru.startHelp);
   const type: MoveType = ctx.match[1] === "in" ? "IN" : "OUT";
+  if (await denyExpiredWrite(ctx, user)) return;
   if ((type === "IN" && !canReceive(user.role)) || (type === "OUT" && !canIssue(user.role))) {
     return ctx.reply(S[langOf(user)].noAccess);
   }
@@ -833,6 +861,7 @@ bot.callbackQuery(/^p:(in|out):(.+)$/, async (ctx) => {
   const lang = langOf(user);
   const s = S[lang];
   const type: MoveType = ctx.match[1] === "in" ? "IN" : "OUT";
+  if (await denyExpiredWrite(ctx, user)) return;
   if ((type === "IN" && !canReceive(user.role)) || (type === "OUT" && !canIssue(user.role))) {
     return ctx.reply(s.noAccess);
   }
@@ -871,6 +900,7 @@ bot.callbackQuery(/^o:(.+)$/, async (ctx) => {
   const user = await userOf(ctx.from.id);
   if (!user) return ctx.reply(S.ru.startHelp);
   const lang = langOf(user);
+  if (await denyExpiredWrite(ctx, user)) return;
   const st = await getState(String(ctx.from.id));
   if (!st || st.step !== "order") return ctx.reply(S[lang].startOver);
 
@@ -903,7 +933,7 @@ bot.on("message:text", async (ctx) => {
   if (!st) {
     // Свободный текст в меню считаем поиском по коду или названию.
     if (text.length >= 2) return showFindResults(ctx, user, text);
-    return mainMenu(ctx, s.choose, lang);
+    return mainMenu(ctx, s.choose, lang, isReadOnlyCompany(user));
   }
 
   if (st.step === "find") {
@@ -913,8 +943,11 @@ bot.on("message:text", async (ctx) => {
   // Аккаунт сменился: старое состояние к нему не относится.
   if (st.userId !== user.id) {
     await clearState(String(ctx.from.id));
-    return mainMenu(ctx, S[lang].startOver, lang);
+    return mainMenu(ctx, S[lang].startOver, lang, isReadOnlyCompany(user));
   }
+
+  // Срок тарифа истёк: никаких вводов количества/поиска движения из старого состояния.
+  if (await denyExpiredWrite(ctx, user)) return;
 
   if ((st.type === "IN" && !canReceive(user.role)) || (st.type === "OUT" && !canIssue(user.role))) {
     await clearState(String(ctx.from.id));
@@ -947,6 +980,10 @@ bot.on("message:text", async (ctx) => {
       // шаг, чтобы старый operationId не конфликтовал со следующим вводом.
       await clearState(String(ctx.from.id));
       return ctx.reply("Операция уже записана / Operatsiya allaqachon yozilgan");
+    }
+    if (error instanceof BillingReadOnlyError) {
+      await clearState(String(ctx.from.id));
+      return mainMenu(ctx, s.billingExpired, lang, true);
     }
     if (error instanceof AppError) return ctx.reply(`${error.message}. ${s.retry}`);
     console.error("Ошибка движения в боте:", error);

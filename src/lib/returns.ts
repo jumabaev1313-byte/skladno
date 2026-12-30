@@ -1,4 +1,5 @@
 import { prisma } from "./db";
+import { assertBillingAllowsWrite } from "./billing";
 import {
   AppError,
   lockMovementForUpdate,
@@ -73,7 +74,10 @@ export async function returnMovement(a: ReturnInput) {
     throw new AppError("Для заказа выберите товар / Buyurtma uchun tovarni tanlang");
   }
 
+  await assertBillingAllowsWrite(a.companyId);
+
   return prisma.$transaction(async (tx: Tx) => {
+    await assertBillingAllowsWrite(a.companyId, tx);
     let targets: Target[] = [];
 
     if (a.movementId) {
