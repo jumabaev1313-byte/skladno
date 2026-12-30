@@ -1,10 +1,21 @@
 ﻿import { prisma } from "./db";
-import { tariffState, type TariffState } from "./billing";
+import { platformAdminIds, tariffState, type TariffState } from "./billing";
 import { localParts } from "./time";
 
 // Границы месяцев для всех админских метрик — строго Asia/Tashkent.
 export const ADMIN_TIMEZONE = "Asia/Tashkent";
-const EXCLUDED_COMPANY_NAME = "Platform";
+
+/** Служебные компании определяются по пользователям из PLATFORM_ADMIN_IDS, а не по названию:
+ *  любой регистрант с названием «Platform» не должен выпадать из метрик. */
+async function platformCompanyIds(): Promise<Set<string>> {
+  const ids = platformAdminIds();
+  if (ids.length === 0) return new Set<string>();
+  const users = await safe(
+    () => prisma.user.findMany({ where: { id: { in: ids } }, select: { companyId: true } }),
+    [] as Array<{ companyId: string }>,
+  );
+  return new Set(users.map((u) => u.companyId));
+}
 
 export type AdminCompanyRow = {
   id: string;
@@ -190,8 +201,12 @@ async function registrationDates(): Promise<Map<string, Date>> {
   return map;
 }
 
-async function loadBillingRows(): Promise<{ companies: CompanyBillingRow[]; payments: PaymentMetricRow[] }> {
-  const [companies, payments] = await Promise.all([
+async function loadBillingRows(): Promise<{
+  companies: CompanyBillingRow[];
+  payments: PaymentMetricRow[];
+  platformCount: number;
+}> {
+  const [companies, payments, platformIds] = await Promise.all([
     safe(
       () => prisma.company.findMany({
         select: { id: true, name: true, plan: true, paidUntil: true },
@@ -204,11 +219,12 @@ async function loadBillingRows(): Promise<{ companies: CompanyBillingRow[]; paym
       }),
       [] as PaymentMetricRow[],
     ),
+    platformCompanyIds(),
   ]);
-  const platformIds = new Set(companies.filter((c) => c.name === EXCLUDED_COMPANY_NAME).map((c) => c.id));
   return {
     companies: companies.filter((c) => !platformIds.has(c.id)),
     payments: payments.filter((p) => !platformIds.has(p.companyId)),
+    platformCount: platformIds.size,
   };
 }
 
@@ -220,12 +236,11 @@ export async function getAdminOverview(now: Date = new Date()): Promise<AdminOve
   const prevRange = monthRange(prevKey, tz);
   const since30d = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
 
-  const [companyRows, platformCount, regMap] = await Promise.all([
+  const [companyRows, regMap] = await Promise.all([
     loadBillingRows(),
-    safe(() => prisma.company.count({ where: { name: EXCLUDED_COMPANY_NAME } }), 0),
     registrationDates(),
   ]);
-  const { companies, payments } = companyRows;
+  const { companies, payments, platformCount } = companyRows;
 
   const companiesTotal = companies.length;
   let companiesTrial = 0;
@@ -312,7 +327,7 @@ export async function getAdminOverview(now: Date = new Date()): Promise<AdminOve
 
 export async function getAdminCompanies(now: Date = new Date()): Promise<AdminCompanyRow[]> {
   const since30d = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-  const [companies, regMap] = await Promise.all([
+  const [companies, regMap, platformIds] = await Promise.all([
     safe(
       () => prisma.company.findMany({
         select: { id: true, name: true, plan: true, paidUntil: true },
@@ -321,8 +336,9 @@ export async function getAdminCompanies(now: Date = new Date()): Promise<AdminCo
       [] as CompanyBillingRow[],
     ),
     registrationDates(),
+    platformCompanyIds(),
   ]);
-  const visible = companies.filter((c) => c.name !== EXCLUDED_COMPANY_NAME);
+  const visible = companies.filter((c) => !platformIds.has(c.id));
   const ids = visible.map((c) => c.id);
 
   // Только агрегированное количество движений — без чтения товаров, позиций, клиентов и заказов.
@@ -368,8 +384,8 @@ export async function getFinanceSummary(now: Date = new Date()): Promise<Finance
   const range = monthRange(keys[keys.length - 1], tz);
   const endRange = monthRange(addMonthsToKey(keys[keys.length - 1], 1), tz);
 
-  const [platformRows, payments] = await Promise.all([
-    safe(() => prisma.company.findMany({ where: { name: EXCLUDED_COMPANY_NAME }, select: { id: true } }), [] as Array<{ id: string }>),
+  const [platformIds, payments] = await Promise.all([
+    platformCompanyIds(),
     safe(
       () => prisma.planPayment.findMany({
         where: { createdAt: { gte: range.start, lt: endRange.end } },
@@ -378,7 +394,6 @@ export async function getFinanceSummary(now: Date = new Date()): Promise<Finance
       [] as Array<{ amount: number; companyId: string; createdAt: Date }>,
     ),
   ]);
-  const platformIds = new Set(platformRows.map((c) => c.id));
   const metricPayments = payments.filter((p) => !platformIds.has(p.companyId));
 
   const rows = new Map<string, FinanceMonthRow>();

@@ -114,7 +114,7 @@ beforeEach(async () => {
     await (m as any).deleteMany();
   }
 
-  // Аккаунт владельца платформы (исключается из метрик).
+  // Аккаунт владельца платформы из PLATFORM_ADMIN_IDS и его компания (исключаются из метрик по привязке к пользователю).
   const platform = await prisma.company.create({
     data: {
       name: "Platform",
@@ -124,17 +124,18 @@ beforeEach(async () => {
     include: { users: true },
   });
   platformCid = platform.id;
+  adminUid = platform.users[0].id;
 
-  const admin = await prisma.company.create({
+  // Обычная компания, участвующая в метриках (её пользователь не входит в PLATFORM_ADMIN_IDS).
+  const adminCompany = await prisma.company.create({
     data: {
       name: "Админ-компания",
       plan: "trial",
-      users: { create: [{ name: "admin-user", role: "owner", passwordHash: "x" }] },
+      users: { create: [{ name: "admin-company-user", role: "owner", passwordHash: "x" }] },
     },
     include: { users: true },
   });
-  adminCid = admin.id;
-  adminUid = admin.users[0].id;
+  adminCid = adminCompany.id;
 
   const owner = await prisma.company.create({
     data: {
@@ -179,7 +180,7 @@ describe("доступ к /admin: только PLATFORM_ADMIN_IDS, иначе 40
   });
 
   it("админ видит все страницы /admin/*", async () => {
-    await signIn({ id: adminUid, companyId: adminCid, role: "owner", name: "admin-user" });
+    await signIn({ id: adminUid, companyId: platformCid, role: "owner", name: "platform-owner" });
     for (const [name, render] of ADMIN_PAGES) {
       if (name === "AdminLayout") continue;
       const text = collectText(await render());
@@ -278,6 +279,39 @@ describe("метрики обзора: границы месяцев Asia/Tashke
     expect(o.revenuePrev).toBe(100);
   });
 
+  it("исключение привязано к компаниям PLATFORM_ADMIN_IDS, а не к названию «Platform»", async () => {
+    // Регистрант с названием «Platform» не должен выпадать из метрик.
+    const namesake = await prisma.company.create({
+      data: { name: "Platform", plan: "start", paidUntil: new Date("2026-09-01T10:00:00.000Z") },
+    });
+    await prisma.planPayment.create({
+      data: {
+        companyId: namesake.id, plan: "start", months: 1, amount: 777000,
+        method: "transfer", createdBy: adminUid, createdAt: new Date("2026-06-12T10:00:00.000Z"),
+      },
+    });
+    // Компания пользователя из PLATFORM_ADMIN_IDS исключается независимо от названия.
+    await prisma.company.update({ where: { id: platformCid }, data: { name: "Служебная" } });
+    await prisma.planPayment.create({
+      data: {
+        companyId: platformCid, plan: "business", months: 1, amount: 999999,
+        method: "transfer", createdBy: adminUid, createdAt: new Date("2026-06-12T10:00:00.000Z"),
+      },
+    });
+
+    const o = await getAdminOverview(new Date("2026-06-20T10:00:00.000Z"));
+    expect(o.companiesTotal).toBe(3); // adminCid, ownerCid, namesake; platformCid исключён
+    expect(o.revenueCurrent).toBe(777000);
+    expect(o.excludedPlatform).toBe(true);
+
+    const rows = await getAdminCompanies(new Date("2026-06-20T10:00:00.000Z"));
+    expect(rows.map((r) => r.id)).toContain(namesake.id);
+    expect(rows.map((r) => r.id)).not.toContain(platformCid);
+
+    const finance = await getFinanceSummary(new Date("2026-06-20T10:00:00.000Z"));
+    expect(finance.current.revenue).toBe(777000);
+  });
+
   it("счётчики статусов непересекаются, MRR и конверсия считаются по платёжным данным", async () => {
     const now = new Date("2026-06-15T10:00:00.000Z");
     // trial активный
@@ -338,7 +372,7 @@ describe("метрики обзора: границы месяцев Asia/Tashke
 
 describe("расходы: только добавление, отрицательная корректировка, отказ при отсутствии таблицы", () => {
   it("createExpenseAction/add-only: запись и корректировка отрицательной суммой, без update/delete в коде", async () => {
-    await signIn({ id: adminUid, companyId: adminCid, role: "owner", name: "admin-user" });
+    await signIn({ id: adminUid, companyId: platformCid, role: "owner", name: "platform-owner" });
     const fd = new FormData();
     fd.set("date", "2026-06-10");
     fd.set("category", "hosting");
@@ -380,7 +414,7 @@ describe("расходы: только добавление, отрицател�
   });
 
   it("доход/расход/прибыль по месяцам и деградация при отсутствии таблицы Expense", async () => {
-    await signIn({ id: adminUid, companyId: adminCid, role: "owner", name: "admin-user" });
+    await signIn({ id: adminUid, companyId: platformCid, role: "owner", name: "platform-owner" });
     await prisma.planPayment.create({
       data: {
         companyId: ownerCid, plan: "business", months: 1, amount: 1000000,
@@ -416,7 +450,7 @@ describe("расходы: только добавление, отрицател�
 
 describe("приватность и логирование админских действий", () => {
   it("в ответах /admin нет названий товаров, заметок движений и клиентов", async () => {
-    await signIn({ id: adminUid, companyId: adminCid, role: "owner", name: "admin-user" });
+    await signIn({ id: adminUid, companyId: platformCid, role: "owner", name: "platform-owner" });
     const secrets = ["Секретный товар", "Секретная заметка движения", "Секретный клиент"];
     const data = JSON.stringify([
       await getAdminOverview(),
@@ -432,7 +466,7 @@ describe("приватность и логирование админских д
   });
 
   it("журнал админских действий содержит кто/что/когда без кодов ссылок и персональных данных", async () => {
-    await signIn({ id: adminUid, companyId: adminCid, role: "owner", name: "admin-user" });
+    await signIn({ id: adminUid, companyId: platformCid, role: "owner", name: "platform-owner" });
     const spy = vi.spyOn(console, "info").mockImplementation(() => {});
     try {
       const fd = new FormData();
