@@ -372,3 +372,17 @@ model PlanLink {
   @@index([createdAt])
   @@index([companyId])
 }
+
+// Append-only журнал расходов платформы (never updated or deleted; corrections are negative rows).
+model Expense {
+  id        String   @id @default(cuid())
+  date      DateTime
+  category  String
+  amount    Int
+  note      String?
+  createdBy String
+  createdAt DateTime @default(now())
+
+  @@index([date])
+  @@index([createdAt])
+}

@@ -1,41 +1,23 @@
-import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { need } from "@/lib/session";
 import { getLocale } from "@/lib/locale";
 import { dict } from "@/lib/i18n";
 import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/format";
-import { extendCompanyPlanAction } from "@/app/actions";
 import { Flash, type SP } from "@/components/flash";
 import { Badge, Empty, Notice, PageHead } from "@/components/ui";
-import { CreatePlanLinkForm } from "@/components/create-plan-link-form";
-import { RevokeLinkButton } from "@/components/revoke-link-button";
-import {
-  LINK_PLANS,
-  listPlanLinksForAdmin,
-  PLAN_LINK_TTL_DAYS,
-  type PlanLinkStatus,
-} from "@/lib/plan-links";
 import {
   BILLING_CONTACTS_ENV,
   isMissingBillingColumnError,
-  isPlatformAdmin,
-  listCompaniesForBillingAdmin,
   listVisiblePlanPayments,
   methodLabel,
-  PAYMENT_METHODS,
   planLabel,
-  PLANS,
   tariffState,
 } from "@/lib/billing";
 
 export const dynamic = "force-dynamic";
 
-export default async function TariffPage({
-  searchParams,
-}: {
-  searchParams: SP;
-}) {
+export default async function TariffPage({ searchParams }: { searchParams: SP }) {
   const u = await need();
   // Экран владельца компании: доступ проверяется на сервере, роль из сессии.
   if (u.role !== "owner") redirect("/dashboard");
@@ -67,25 +49,7 @@ export default async function TariffPage({
 
   // Компания видит только платежи своей компании (companyId строго из сессии).
   const payments = await listVisiblePlanPayments({ id: u.id, companyId: u.companyId });
-
   const contacts = String(process.env[BILLING_CONTACTS_ENV] ?? "").trim();
-  const admin = isPlatformAdmin(u.id);
-
-  // Список компаний для продления и ссылок формируется только для PLATFORM_ADMIN_IDS.
-  const allCompanies = admin ? await listCompaniesForBillingAdmin(u.id) : [];
-  const links = admin ? await listPlanLinksForAdmin(u.id) : [];
-
-  const statusText = (s: PlanLinkStatus) =>
-    s === "pending" ? d.linkStatusPending
-      : s === "used" ? d.linkStatusUsed
-        : s === "expired" ? d.linkStatusExpired
-          : d.linkStatusRevoked;
-  const statusTone = (s: PlanLinkStatus): "success" | "neutral" | "warn" | "danger" =>
-    s === "pending" ? "success" : s === "used" ? "neutral" : s === "expired" ? "warn" : "danger";
-
-  const requestedCompany = typeof sp.company === "string" ? sp.company : "";
-  const selectedCompanyId =
-    allCompanies.find((c) => c.id === requestedCompany)?.id ?? company.id;
 
   return (
     <>
@@ -159,175 +123,6 @@ export default async function TariffPage({
             <p className="small">{d.readonlyAllowed}</p>
             <p className="small muted">{d.readonlyForbidden}</p>
           </section>
-
-          {admin ? (
-            <>
-            <section className="card">
-              <div className="card-head">
-                <div>
-                  <h2>{d.adminTitle}</h2>
-                  <p>{d.adminLead}</p>
-                </div>
-              </div>
-              <div className="card-body">
-                <form action={extendCompanyPlanAction} className="form">
-                  <input type="hidden" name="operationId" value={randomUUID()} />
-                  <input
-                    type="hidden"
-                    name="back"
-                    value={`/tariff?company=${encodeURIComponent(selectedCompanyId)}`}
-                  />
-                  <div className="field">
-                    <label>{d.companyLabel}</label>
-                    <select className="select" name="companyId" defaultValue={selectedCompanyId} required>
-                      {allCompanies.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} — {planLabel(c.plan, locale)} — {c.paidUntil ? fmtDate(c.paidUntil, locale) : d.noLimit}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="form-row">
-                    <div className="field">
-                      <label>{d.planLabel}</label>
-                      <select className="select" name="plan" defaultValue={company.plan} required>
-                        {PLANS.map((p) => (
-                          <option key={p} value={p}>{planLabel(p, locale)}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="field">
-                      <label>{d.monthsLabel}</label>
-                      <input
-                        className="input"
-                        name="months"
-                        type="number"
-                        min={1}
-                        max={120}
-                        step={1}
-                        defaultValue={1}
-                        required
-                      />
-                    </div>
-                  </div>
-                  <div className="form-row">
-                    <div className="field">
-                      <label>{d.amountLabel}</label>
-                      <input
-                        className="input"
-                        name="amount"
-                        type="text"
-                        inputMode="numeric"
-                        placeholder="150000"
-                        required
-                      />
-                    </div>
-                    <div className="field">
-                      <label>{d.methodInputLabel}</label>
-                      <select className="select" name="method" defaultValue="transfer" required>
-                        {PAYMENT_METHODS.map((m) => (
-                          <option key={m} value={m}>{methodLabel(m, locale)}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                  <div className="field">
-                    <label>{d.noteLabel}</label>
-                    <input className="input" name="note" type="text" maxLength={500} />
-                  </div>
-                  <div>
-                    <button className="btn btn-primary" type="submit">{d.submitExtend}</button>
-                  </div>
-                </form>
-              </div>
-            </section>
-
-            <section className="card">
-              <div className="card-head">
-                <div>
-                  <h2>{d.linksTitle}</h2>
-                  <p>{d.linksLead}</p>
-                </div>
-              </div>
-              <div className="card-body">
-                <CreatePlanLinkForm
-                  plans={[...LINK_PLANS]}
-                  companies={allCompanies.map((c) => ({ id: c.id, name: c.name }))}
-                  labels={{
-                    plan: d.linkPlanLabel,
-                    months: d.linkMonthsLabel,
-                    amount: d.linkAmountLabel,
-                    company: d.linkCompanyLabel,
-                    anyCompany: d.linkAnyCompany,
-                    note: d.linkNoteLabel,
-                    submit: d.linkSubmit,
-                    pending: d.linkSubmitting,
-                    createdTitle: d.linkCreatedTitle,
-                    copy: d.linkCopy,
-                    copied: d.linkCopied,
-                    lifetime: `${d.linkLifetimeHint} (${PLAN_LINK_TTL_DAYS})`,
-                  }}
-                />
-              </div>
-            </section>
-
-            <section className="card">
-              <div className="card-head">
-                <div>
-                  <h2>{d.linksTitle}</h2>
-                </div>
-              </div>
-              {links.length === 0 ? (
-                <Empty title={d.linksEmpty} icon="link" />
-              ) : (
-                <div className="table-wrap cards-mobile">
-                  <table className="table-cards">
-                    <thead>
-                      <tr>
-                        <th>{d.linksColPlan}</th>
-                        <th className="right">{d.linksColMonths}</th>
-                        <th className="right">{d.linksColAmount}</th>
-                        <th>{d.linksColCompany}</th>
-                        <th>{d.linksColStatus}</th>
-                        <th>{d.linksColExpires}</th>
-                        <th>{d.linksColCreated}</th>
-                        <th>{d.linksColActions}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {links.map((link) => (
-                        <tr key={link.id}>
-                          <td data-label={d.linksColPlan}>{planLabel(link.plan, locale)}</td>
-                          <td data-label={d.linksColMonths} className="right num">{link.months}</td>
-                          <td data-label={d.linksColAmount} className="right num">{fmtMoney(link.amount, locale)}</td>
-                          <td data-label={d.linksColCompany}>
-                            {link.companyName ?? link.usedByCompanyName ?? d.linkAnyCompany}
-                          </td>
-                          <td data-label={d.linksColStatus}>
-                            <Badge tone={statusTone(link.status)}>{statusText(link.status)}</Badge>
-                          </td>
-                          <td data-label={d.linksColExpires} className="nowrap">{fmtDate(link.expiresAt, locale)}</td>
-                          <td data-label={d.linksColCreated} className="nowrap">{fmtDateTime(link.createdAt, locale)}</td>
-                          <td data-label={d.linksColActions}>
-                            {link.status === "pending" ? (
-                              <RevokeLinkButton
-                                linkId={link.id}
-                                title={d.linkRevokeTitle}
-                                description={d.linkRevokeDescription}
-                                confirmLabel={d.linkRevoke}
-                                cancelLabel={d.linkCancel}
-                              />
-                            ) : "—"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-            </>
-          ) : null}
         </div>
 
         <div className="grid">

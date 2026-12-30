@@ -12,6 +12,8 @@ import {
   revokePlanLinkAction,
 } from "../src/app/actions";
 import TariffPage from "../src/app/(app)/tariff/page";
+import AdminCompaniesPage from "../src/app/(app)/admin/companies/page";
+import AdminLinksPage from "../src/app/(app)/admin/links/page";
 import LoginPage from "../src/app/login/page";
 import ActivatePage from "../src/app/activate/[code]/page";
 import { prisma } from "../src/lib/db";
@@ -25,7 +27,8 @@ import {
   upsertReservation,
 } from "../src/lib/reservations";
 import { movementReportTotals } from "../src/lib/reports";
-import { fmtDate, toCsv } from "../src/lib/format";
+import { toCsv } from "../src/lib/format";
+import { formatExpenseDate } from "../src/lib/admin-metrics";
 import {
   addMonthsClamped,
   BILLING_ADMIN_ONLY_MESSAGE,
@@ -73,6 +76,7 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => { throw new Error(`NEXT_REDIRECT:${url}`); },
+  notFound: () => { throw new Error("NEXT_NOT_FOUND"); },
 }));
 
 async function signIn(sess: { id: string; companyId: string; role: string; name: string }) {
@@ -155,6 +159,7 @@ beforeEach(async () => {
   process.env.PLATFORM_ADMIN_IDS = "";
   cookieStore.clear();
   for (const m of [
+    (prisma as any).expense,
     prisma.planLink,
     prisma.planPayment,
     prisma.inventoryItem,
@@ -473,7 +478,7 @@ describe("регистрация новой компании", () => {
 });
 
 describe("выбор компании в форме продления только для PLATFORM_ADMIN_IDS", () => {
-  it("не админ не получает список компаний и не видит форму продления на «Тариф»", async () => {
+  it("не админ не получает список компаний, не видит форму продления на «Тариф» и получает 404 на /admin/companies", async () => {
     process.env.PLATFORM_ADMIN_IDS = "";
     await expect(listCompaniesForBillingAdmin(oid)).rejects.toThrow(BILLING_ADMIN_ONLY_MESSAGE);
 
@@ -482,9 +487,10 @@ describe("выбор компании в форме продления толь�
     expect(hasNamedInput(tree, "companyId")).toBe(false);
     expect(hasNamedInput(tree, "operationId")).toBe(false);
     expect(collectText(tree)).not.toContain("Компания-Б-Тест");
+    await expect(AdminCompaniesPage({ searchParams: Promise.resolve({}) })).rejects.toThrow("NEXT_NOT_FOUND");
   });
 
-  it("админ получает список (название, план, paidUntil) и видит выбор любой компании на «Тариф»", async () => {
+  it("админ получает список (название, план, paidUntil) и видит выбор любой компании на /admin/companies", async () => {
     const untilB = new Date("2026-01-10T00:00:00.000Z");
     await setExpiry(untilB, cidB);
     await prisma.company.update({ where: { id: cidB }, data: { plan: "pro" } });
@@ -498,13 +504,13 @@ describe("выбор компании в форме продления толь�
     expect(rowB.paidUntil?.toISOString()).toBe(untilB.toISOString());
 
     await signIn({ id: oid, companyId: cid, role: "owner", name: "owner-a" });
-    const tree = await TariffPage({ searchParams: Promise.resolve({ company: cidB }) });
+    const tree = await AdminCompaniesPage({ searchParams: Promise.resolve({ company: cidB }) });
     expect(hasNamedInput(tree, "companyId")).toBe(true);
     expect(hasNamedInput(tree, "operationId")).toBe(true);
     const text = collectText(tree);
     expect(text).toContain("Компания-Б-Тест");
     expect(text).toContain("Pro");
-    expect(text).toContain(fmtDate(untilB, "ru"));
+    expect(text).toContain(formatExpenseDate(untilB));
   });
 });
 
@@ -660,7 +666,7 @@ describe("активация тарифа по одноразовой ссылк
 
     const fdRevoke = new FormData();
     fdRevoke.set("linkId", link.id);
-    await expect(revokePlanLinkAction(fdRevoke)).rejects.toThrow(`NEXT_REDIRECT:/tariff?e=${encodeURIComponent(BILLING_ADMIN_ONLY_MESSAGE)}`);
+    await expect(revokePlanLinkAction(fdRevoke)).rejects.toThrow(`NEXT_REDIRECT:/admin/links?e=${encodeURIComponent(BILLING_ADMIN_ONLY_MESSAGE)}`);
     expect(await prisma.planLink.count()).toBe(1);
   });
 
@@ -704,8 +710,8 @@ describe("активация тарифа по одноразовой ссылк
     expect(rows[0].tokenHash).toBe(hashLinkCode(result.code!));
     expect(JSON.stringify(rows)).not.toContain(result.code);
 
-    // Страница тарифа сама по себе код не показывает (повторного показа нет).
-    const tree = collectText(await TariffPage({ searchParams: Promise.resolve({}) }));
+    // Страница ссылок сама по себе код не показывает (повторного показа нет).
+    const tree = collectText(await AdminLinksPage({ searchParams: Promise.resolve({}) }));
     expect(tree.includes(result.code!)).toBe(false);
 
     // Не админ не получает код.
@@ -715,25 +721,27 @@ describe("активация тарифа по одноразовой ссылк
     expect(denied.error).toBe(BILLING_ADMIN_ONLY_MESSAGE);
   });
 
-  it("TariffPage рендерится без ошибки в двух ролях: PLATFORM_ADMIN_IDS и обычный owner", async () => {
+  it("AdminLinksPage доступна только админу, а TariffPage не содержит админ-блоков", async () => {
     // PLATFORM_ADMIN_IDS: админ видит форму создания ссылки и список ссылок.
     process.env.PLATFORM_ADMIN_IDS = oid;
     await signIn({ id: oid, companyId: cid, role: "owner", name: "owner-a" });
     const { code } = await createLink({ actorUserId: oid, companyId: cidB });
-    const adminTree = collectText(await TariffPage({ searchParams: Promise.resolve({}) }));
-    expect(adminTree.includes("Тариф")).toBe(true);
-    expect(adminTree.includes("Создать ссылку")).toBe(true);
-    expect(adminTree.includes("Ожидает")).toBe(true);
+    const adminTree = collectText(await AdminLinksPage({ searchParams: Promise.resolve({}) }));
+    expect(adminTree.includes("Создать ссылку активации")).toBe(true);
+    expect(adminTree.includes("Активна")).toBe(true);
     // Код/хэш не попадают в страницу.
     expect(adminTree.includes(code)).toBe(false);
+    const tariffAdminTree = collectText(await TariffPage({ searchParams: Promise.resolve({}) }));
+    expect(tariffAdminTree.includes("Создать ссылку")).toBe(false);
 
-    // Обычный owner (не админ): страницу тарифа видит, админ-блок не видит, без ошибок.
+    // Обычный owner (не админ): страницу тарифа видит, /admin/links отдаёт 404.
     process.env.PLATFORM_ADMIN_IDS = "";
     const ownerTree = collectText(await TariffPage({ searchParams: Promise.resolve({}) }));
     expect(ownerTree.includes("Тариф")).toBe(true);
     expect(ownerTree.includes("Создать ссылку")).toBe(false);
     expect(ownerTree.includes("Ссылки активации тарифа")).toBe(false);
     expect(ownerTree.includes(code)).toBe(false);
+    await expect(AdminLinksPage({ searchParams: Promise.resolve({}) })).rejects.toThrow("NEXT_NOT_FOUND");
   });
 
   it("чужие компании не видят ссылки; админ видит статусы без кода и хэша", async () => {
@@ -748,14 +756,14 @@ describe("активация тарифа по одноразовой ссылк
     expect(JSON.stringify(adminList)).not.toContain(tokenHash);
 
     await signIn({ id: oid, companyId: cid, role: "owner", name: "owner-a" });
-    const adminTree = collectText(await TariffPage({ searchParams: Promise.resolve({}) }));
-    expect(adminTree).toContain("Ожидает");
+    const adminTree = collectText(await AdminLinksPage({ searchParams: Promise.resolve({}) }));
+    expect(adminTree).toContain("Активна");
     expect(adminTree).not.toContain(code);
     expect(adminTree).not.toContain(tokenHash);
 
     process.env.PLATFORM_ADMIN_IDS = "";
     const ownerTree = collectText(await TariffPage({ searchParams: Promise.resolve({}) }));
-    expect(ownerTree).not.toContain("Ожидает");
+    expect(ownerTree).not.toContain("Активна");
     expect(ownerTree).not.toContain(code);
     expect(ownerTree).not.toContain("Ссылки активации тарифа");
   });

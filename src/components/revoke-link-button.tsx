@@ -29,6 +29,7 @@ export function RevokeLinkButton({
         setPending(true);
         const fd = new FormData();
         fd.set("linkId", linkId);
+        fd.set("back", "/admin/links");
         try {
           await revokePlanLinkAction(fd);
         } finally {

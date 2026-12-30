@@ -24,6 +24,7 @@ const MAIN: NavItem[] = [
 ];
 
 const FOOT: NavItem[] = [
+  { href: "/admin", key: "admin", icon: "shield" },
   { href: "/settings", key: "settings", icon: "settings" },
   { href: "/tariff", key: "tariff", icon: "tag" },
   { href: "/help", key: "help", icon: "help" },
@@ -40,6 +41,7 @@ const TITLES: Record<string, NavKey> = {
   "/reports": "reports",
   "/settings": "settings",
   "/tariff": "tariff",
+  "/admin": "admin",
   "/new": "new",
   "/help": "help",
 };
@@ -61,6 +63,7 @@ export function AppShell({
   lowCount = 0,
   locale = "ru",
   billing,
+  isPlatformAdmin = false,
 }: {
   children: React.ReactNode;
   user: { name: string; role: string };
@@ -68,6 +71,7 @@ export function AppShell({
   lowCount?: number;
   locale?: Locale;
   billing?: { state: TariffState; paidUntil: string | null };
+  isPlatformAdmin?: boolean;
 }) {
   const pathname = usePathname();
   const d = dict[locale];
@@ -122,7 +126,10 @@ export function AppShell({
             );
           })}
           <div className="nav-sep" />
-          {FOOT.filter((i) => i.href !== "/tariff" || user.role === "owner").map((i) => {
+          {FOOT.filter((i) =>
+            (i.href !== "/tariff" || user.role === "owner") &&
+            (i.href !== "/admin" || isPlatformAdmin),
+          ).map((i) => {
             const active = isActive(i.href, pathname);
             const label = d.nav[i.key];
             return (
@@ -166,7 +173,7 @@ export function AppShell({
                 <span>{d.exportExcel}</span>
               </a>
             )}
-            {!isDemo && billing?.state !== "expired" && (
+            {!isDemo && !pathname.startsWith("/admin") && billing?.state !== "expired" && (
               <Link href="/new" className="btn btn-primary" title={d.newOperation}>
                 <Icon name="plus" size={16} />
                 <span>{d.newOperation}</span>

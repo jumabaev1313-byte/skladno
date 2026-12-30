@@ -3,7 +3,7 @@ import { me } from "@/lib/session";
 import { prisma } from "@/lib/db";
 import { getLocale } from "@/lib/locale";
 import { AppShell } from "@/components/app-shell";
-import { isMissingBillingColumnError, tariffState } from "@/lib/billing";
+import { isMissingBillingColumnError, isPlatformAdmin, tariffState } from "@/lib/billing";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +45,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         state: tariffState(paidUntil),
         paidUntil: paidUntil ? paidUntil.toISOString() : null,
       }}
+      isPlatformAdmin={isPlatformAdmin(u.id)}
     >
       {children}
     </AppShell>

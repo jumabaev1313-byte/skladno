@@ -30,6 +30,9 @@ import {
   isPlatformAdmin,
   trialPaidUntil,
 } from "@/lib/billing";
+import { logAdminAction } from "@/lib/admin-guard";
+import { createExpense } from "@/lib/admin-actions";
+import { localDateToUtc } from "@/lib/admin-metrics";
 
 const t = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
@@ -161,7 +164,8 @@ export async function createPlanLinkAction(
   try {
     const u = await need();
     denyDemo(u.role);
-    const { code } = await createPlanLink({
+    if (!isPlatformAdmin(u.id)) throw new AppError(BILLING_ADMIN_ONLY_MESSAGE);
+    const { code, link } = await createPlanLink({
       actorUserId: u.id,
       plan: t(f, "plan"),
       months: asInt(t(f, "months"), NaN),
@@ -169,6 +173,7 @@ export async function createPlanLinkAction(
       note: t(f, "note") || null,
       companyId: t(f, "companyId") || null,
     });
+    logAdminAction({ actorUserId: u.id, action: "plan_link.create", target: link.id, meta: { plan: link.plan, months: link.months } });
     return { code, error: null };
   } catch (e) {
     if (e instanceof AppError) return { code: null, error: e.message };
@@ -178,10 +183,13 @@ export async function createPlanLinkAction(
 
 export async function revokePlanLinkAction(f: FormData) {
   const u = await need();
-  const back = "/tariff";
+  const back = safeBack(t(f, "back"), "/admin/links");
   return run(back, async () => {
     denyDemo(u.role);
-    await revokePlanLink(u.id, t(f, "linkId"));
+    if (!isPlatformAdmin(u.id)) throw new AppError(BILLING_ADMIN_ONLY_MESSAGE);
+    const linkId = t(f, "linkId");
+    await revokePlanLink(u.id, linkId);
+    logAdminAction({ actorUserId: u.id, action: "plan_link.revoke", target: linkId });
   }, withQuery(back, "ok", "Ссылка отозвана / Havola bekor qilindi"));
 }
 
@@ -768,10 +776,10 @@ export async function extendCompanyPlanAction(f: FormData) {
   const companyId = t(f, "companyId");
   const rawBack = t(f, "back");
   const back = rawBack
-    ? safeBack(rawBack, "/tariff")
+    ? safeBack(rawBack, "/admin/companies")
     : companyId
-      ? `/tariff?company=${encodeURIComponent(companyId)}`
-      : "/tariff";
+      ? `/admin/companies?company=${encodeURIComponent(companyId)}`
+      : "/admin/companies";
 
   return run(
     back,
@@ -779,19 +787,51 @@ export async function extendCompanyPlanAction(f: FormData) {
       denyDemo(u.role);
       if (!isPlatformAdmin(u.id)) throw new AppError(BILLING_ADMIN_ONLY_MESSAGE);
       const operationId = safeOperationId(t(f, "operationId"));
+      const plan = t(f, "plan");
+      const months = asInt(t(f, "months"), NaN);
       await extendPlanManually({
         actorUserId: u.id,
         companyId,
-        plan: t(f, "plan"),
-        months: asInt(t(f, "months"), NaN),
+        plan,
+        months,
         amount: asMoney(t(f, "amount")),
         method: t(f, "method"),
         note: t(f, "note") || null,
         operationId,
       });
+      logAdminAction({ actorUserId: u.id, action: "billing.extend", target: companyId, meta: { plan, months } });
     },
     withQuery(back, "ok", "Тариф продлён / Tarif uzaytirildi"),
   );
+}
+
+// Разрешаем отрицательную сумму: исправление ошибки — только новой записью (таблица append-only).
+const asSignedMoney = (value: string) => {
+  const cleaned = value.replace(/[^\d-]/g, "");
+  const negative = cleaned.startsWith("-");
+  const digits = cleaned.replace(/[^\d]/g, "");
+  if (!digits) return NaN;
+  const n = Number(digits);
+  if (!Number.isSafeInteger(n)) return NaN;
+  return negative ? -n : n;
+};
+
+export async function createExpenseAction(f: FormData) {
+  const u = await need();
+  const back = safeBack(t(f, "back"), "/admin/finance");
+  return run(back, async () => {
+    denyDemo(u.role);
+    if (!isPlatformAdmin(u.id)) throw new AppError(BILLING_ADMIN_ONLY_MESSAGE);
+    const dateStr = t(f, "date");
+    const date = dateStr
+      ? localDateToUtc(dateStr) ?? (() => { throw new AppError("Некорректная дата"); })()
+      : new Date();
+    const category = t(f, "category");
+    const amount = asSignedMoney(t(f, "amount"));
+    const note = t(f, "note") || null;
+    const row = await createExpense({ actorUserId: u.id, date, category, amount, note });
+    logAdminAction({ actorUserId: u.id, action: "expense.create", target: row.id, meta: { category, amount } });
+  }, withQuery(back, "ok", "Расход записан"));
 }
 
 export type ImportRowInput = {
