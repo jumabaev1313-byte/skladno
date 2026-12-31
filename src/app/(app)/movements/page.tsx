@@ -9,7 +9,7 @@ import { Empty, PageHead, Stat, StatusBadge } from "@/components/ui";
 import { asPeriod, fmtDate, fmtTime, periodStart, pluralWord, str, type Period } from "@/lib/format";
 import { dict } from "@/lib/i18n";
 import { getLocale } from "@/lib/locale";
-import { localizeReason } from "@/lib/messages";
+import { localizeNote, localizeReason } from "@/lib/messages";
 import { startOfLocalDay } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
@@ -179,7 +179,7 @@ export default async function Page({ searchParams }: { searchParams: import("@/c
                           : <StatusBadge tone="neutral" label={c.web} icon="globe" />}
                       </td>
                       <td data-label={d.thBasis} className="muted">
-                        {m.order ? <Link href={`/orders/${m.orderId}`} className="strong" style={{ color: "var(--green)" }}>{d.orderNo} {m.order.number}</Link> : (m.note || c.noOrder)}
+                        {m.order ? <Link href={`/orders/${m.orderId}`} className="strong" style={{ color: "var(--green)" }}>{d.orderNo} {m.order.number}</Link> : (localizeNote(m.note, locale) || c.noOrder)}
                         {m.reversedBy ? <div className="small muted" style={{marginTop:4}}>{c.cancelledNote}</div> : null}
                         {m.reason ? <div className="small muted" style={{marginTop:4}}>{d.reasonPrefix} {localizeReason(m.reason, locale)}</div> : null}
                       </td>

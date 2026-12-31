@@ -824,14 +824,14 @@ export async function createExpenseAction(f: FormData) {
     if (!isPlatformAdmin(u.id)) throw new AppError(BILLING_ADMIN_ONLY_MESSAGE);
     const dateStr = t(f, "date");
     const date = dateStr
-      ? localDateToUtc(dateStr) ?? (() => { throw new AppError("Некорректная дата"); })()
+      ? localDateToUtc(dateStr) ?? (() => { throw new AppError("Некорректная дата / Sana noto'g'ri"); })()
       : new Date();
     const category = t(f, "category");
     const amount = asSignedMoney(t(f, "amount"));
     const note = t(f, "note") || null;
     const row = await createExpense({ actorUserId: u.id, date, category, amount, note });
     logAdminAction({ actorUserId: u.id, action: "expense.create", target: row.id, meta: { category, amount } });
-  }, withQuery(back, "ok", "Расход записан"));
+  }, withQuery(back, "ok", "Расход записан / Xarajat yozildi"));
 }
 
 export type ImportRowInput = {

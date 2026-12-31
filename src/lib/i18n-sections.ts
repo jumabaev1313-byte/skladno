@@ -726,6 +726,50 @@ export const sectionsRu = {
     leadInvalid: "Ссылка недействительна или устарела. Откройте бота и отправьте /cabinet ещё раз.",
     passwordLogin: "Войти по паролю",
   },
+  meta: {
+    titleDefault: "Складно — складской учёт",
+    titleTemplate: "%s — Складно",
+    description:
+      "Учёт склада и остатков для небольших магазинов и складов. Приход, расход и отчёты — прямо в Telegram.",
+    applicationName: "Складно",
+    manifestDescription: "Учёт склада, движение товаров и заказы с Telegram-ботом",
+  },
+  errorPage: {
+    title: "Что-то пошло не так",
+    text: "Попробуйте ещё раз. Если ошибка повторяется — обновите страницу и войдите снова.",
+    retry: "Попробовать снова",
+    back: "В рабочую панель",
+  },
+  notFound: {
+    title: "Страница не найдена",
+    text: "Возможно, ссылка устарела или запись была удалена.",
+    home: "На главную",
+    products: "К товарам",
+  },
+  importTemplate: {
+    header: ["Название", "Остаток", "Минимум", "Цена", "Штрихкод"],
+    sample1: ["Профиль белый 60 мм", "120", "30", "45000", "4601234567890"],
+    sample2: ["Стеклопакет 4-16-4", "40", "10", "120000", "4601234567891"],
+  },
+  exportCsv: {
+    denied: "Нет доступа",
+    unknownReport: "Неизвестный отчёт",
+    productHeaders: [
+      "Наименование", "Код", "Категория", "Ед. изм.", "Остаток", "Доступно",
+      "Минимум", "Закупка", "Продажа", "Стоимость остатка", "Статус",
+    ],
+    purchaseHeaders: [
+      "Наименование", "Код", "Ед. изм.", "Остаток", "Доступно", "Минимум",
+      "Целевой запас", "Докупить", "Цена закупки", "Сумма",
+    ],
+    orderHeaders: ["Номер", "Клиент", "Дата приёма", "Срок", "Статус", "Движений"],
+    movementHeaders: [
+      "Дата", "Время", "Тип", "Товар", "Код", "Количество", "Ед. изм.",
+      "Сотрудник", "Источник", "Заказ", "Клиент", "Основание",
+    ],
+    low: "Ниже минимума",
+    inStock: "В наличии",
+  },
 } as const;
 
 export const sectionsUz = {
@@ -1452,5 +1496,49 @@ export const sectionsUz = {
     submit: "Kirish",
     leadInvalid: "Havola yaroqsiz yoki eskirgan. Botni ochib, /cabinet ni qayta yuboring.",
     passwordLogin: "Parol bilan kirish",
+  },
+  meta: {
+    titleDefault: "Skladno — ombor hisobi",
+    titleTemplate: "%s — Skladno",
+    description:
+      "Kichik do‘kon va omborlar uchun qoldiq hisobi. Kirim, chiqim va hisobotlar — to‘g‘ridan-to‘g‘ri Telegramda.",
+    applicationName: "Skladno",
+    manifestDescription: "Ombor hisobi, tovar harakati va buyurtmalar — Telegram bot bilan",
+  },
+  errorPage: {
+    title: "Nimadir xato ketdi",
+    text: "Yana urinib ko‘ring. Agar xatolik takrorlansa, sahifani yangilang va qayta kiring.",
+    retry: "Qayta urinish",
+    back: "Ish paneliga",
+  },
+  notFound: {
+    title: "Sahifa topilmadi",
+    text: "Ehtimol, havola eskirgan yoki yozuv o‘chirilgan.",
+    home: "Bosh sahifaga",
+    products: "Tovarlarga",
+  },
+  importTemplate: {
+    header: ["Nomi", "Qoldiq", "Minimum", "Narx", "Shtrixkod"],
+    sample1: ["Profil oq 60 mm", "120", "30", "45000", "4601234567890"],
+    sample2: ["Oyna paketi 4-16-4", "40", "10", "120000", "4601234567892"],
+  },
+  exportCsv: {
+    denied: "Ruxsat yo‘q",
+    unknownReport: "Noma’lum hisobot",
+    productHeaders: [
+      "Nomi", "Kod", "Toifa", "Birlik", "Qoldiq", "Mavjud",
+      "Minimum", "Xarid narxi", "Sotuv narxi", "Qoldiq qiymati", "Holat",
+    ],
+    purchaseHeaders: [
+      "Nomi", "Kod", "Birlik", "Qoldiq", "Mavjud", "Minimum",
+      "Maqsadli zaxira", "Xarid qilish", "Xarid narxi", "Summa",
+    ],
+    orderHeaders: ["Raqam", "Mijoz", "Qabul qilingan sana", "Muddat", "Holat", "Harakatlar"],
+    movementHeaders: [
+      "Sana", "Vaqt", "Turi", "Tovar", "Kod", "Miqdor", "Birlik",
+      "Xodim", "Manba", "Buyurtma", "Mijoz", "Asos",
+    ],
+    low: "Minimumdan past",
+    inStock: "Omborda",
   },
 } as const;

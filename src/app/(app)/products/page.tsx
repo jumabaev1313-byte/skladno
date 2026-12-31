@@ -225,7 +225,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               </div>
               <div className="field">
                 <label htmlFor="unit">{d.unit}</label>
-                <input id="unit" className="input" name="unit" placeholder={c.placeholderUnit} />
+                <input id="unit" className="input" name="unit" placeholder={c.placeholderUnit} defaultValue={c.unitPiece} />
               </div>
               <div className="field">
                 <label htmlFor="minStock">{d.minStock}</label>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dict } from "../src/lib/i18n";
+import { localizeMessage, localizeNote, localizeReason } from "../src/lib/messages";
 
 type Tree = Record<string, unknown>;
 
@@ -76,5 +77,98 @@ describe("i18n словари RU/UZ", () => {
     expect(dict.uz.dialog.inventoryConfirm).toBe("Tasdiqlash");
     expect(dict.uz.common.cancelAction).toBe("Bekor qilish");
     expect(dict.uz.common.confirm).toBe("Tasdiqlash");
+  });
+});
+
+describe("локализация серверных ошибок и причин", () => {
+  const cases: Array<{ name: string; raw: string; uzMustInclude: string[] }> = [
+    {
+      name: "возврат больше выданного",
+      raw: "Нельзя вернуть больше выданного / Qaytarilgan miqdor berilgan miqdordan oshib ketmaydi",
+      uzMustInclude: ["Qaytarilgan miqdor"],
+    },
+    {
+      name: "чужая операция",
+      raw: "Можно вернуть только свою операцию / Faqat o'z amalingizni qaytarishingiz mumkin",
+      uzMustInclude: ["Faqat o'z amalingizni"],
+    },
+    {
+      name: "недостаточно товара на складе",
+      raw: "Недостаточно на складе: «Profil oq 60 mm»",
+      uzMustInclude: ["Omborda yetarli emas", "Profil oq 60 mm"],
+    },
+    {
+      name: "недостаточно свободного остатка под заказ",
+      raw: "Недостаточно свободного остатка: «Profil oq 60 mm». На складе 12, резерв 2, из них под этот заказ 1. / Yetarli bo'sh qoldiq yo'q",
+      uzMustInclude: ["Yetarli bo'sh qoldiq yo'q", "Omborda 12", "rezerv 2"],
+    },
+    {
+      name: "недостаточно свободного остатка для резерва",
+      raw: "Нельзя зарезервировать 5: свободно только 2 (Profil oq 60 mm) / 5 ga rezerv qilib bo'lmaydi: bo'sh faqat 2",
+      uzMustInclude: ["rezerv qilib bo'lmaydi", "bo'sh faqat 2", "Profil oq 60 mm"],
+    },
+    {
+      name: "просроченный тариф",
+      raw: "Срок тарифа истёк. Доступны просмотр остатков, отчётов и экспорт; новые движения, возвраты, инвентаризации, резервы и заказы заблокированы. Для продолжения работы продлите тариф. / Tarif muddati tugadi. Faqat qoldiqlar, hisobotlar va eksport ochiq; yangi harakatlar, qaytarishlar, inventarizatsiya, rezerv va buyurtmalar bloklangan. Ishni davom ettirish uchun tarifni uzaytiring.",
+      uzMustInclude: ["Tarif muddati tugadi", "tarifni uzaytiring"],
+    },
+    {
+      name: "недействительная ссылка активации",
+      raw: "Ссылка недействительна: истекла, уже использована, отозвана или код указан неверно / Havola yaroqsiz: muddati tugagan, allaqachon ishlatilgan, bekor qilingan yoki kod noto‘g‘ri kiritilgan",
+      uzMustInclude: ["Havola yaroqsiz", "kod noto‘g‘ri kiritilgan"],
+    },
+    {
+      name: "закрытый заказ",
+      raw: "Заказ не найден или уже закрыт",
+      uzMustInclude: ["Buyurtma topilmadi yoki allaqachon yopilgan"],
+    },
+  ];
+
+  it.each(cases)("UZ: $name", ({ raw, uzMustInclude }) => {
+    const uz = localizeMessage(raw, "uz");
+    expect(/[А-Яа-яЁё]/.test(uz)).toBe(false);
+    for (const part of uzMustInclude) expect(uz).toContain(part);
+  });
+
+  it("RU показывает русскую часть без bilingual-хвоста", () => {
+    const raw = "Нельзя вернуть больше выданного / Qaytarilgan miqdor berilgan miqdordan oshib ketmaydi";
+    const ru = localizeMessage(raw, "ru");
+    expect(ru).toBe("Нельзя вернуть больше выданного");
+    expect(ru).not.toContain(" / ");
+  });
+
+  it("причины операций переводятся для отображения", () => {
+    expect(localizeReason("Брак", "uz")).toBe("Nuqson");
+    expect(localizeReason("Общие нужды", "uz")).toBe("Umumiy ehtiyoj");
+    expect(localizeReason("Излишек", "uz")).toBe("Ortiqcha");
+    expect(localizeReason("Другое", "ru")).toBe("Другое");
+  });
+
+  it("ошибки импорта товаров переводятся без изменения текста действий", () => {
+    const cases: Array<[string, string]> = [
+      ["Импорт доступен владельцу и кладовщику", "Import faqat egasi"],
+      ["Нет строк для импорта", "import uchun qatorlar yo'q"],
+      ["За один раз можно импортировать не больше 500 товаров", "ko'pi bilan 500 ta"],
+      ["Пустое или слишком длинное название", "Nomi bo'sh yoki juda uzun"],
+      ["Товар «Profil» уже есть в базе", "«Profil» tovari bazada"],
+      ["Остаток должен быть целым числом ≥ 0", "Qoldiq 0 dan katta"],
+      ["Минимум должен быть целым числом ≥ 0", "Minimum 0 dan katta"],
+      ["Штрихкод слишком длинный", "Shtrixkod juda uzun"],
+      ["Цена должна быть целым числом ≥ 0", "Narx 0 dan katta"],
+      ["Штрихкод «4601» уже есть в этой компании", "«4601» shtrixkodi"],
+    ];
+    for (const [raw, fragment] of cases) {
+      const uz = localizeMessage(raw, "uz");
+      expect(/[А-Яа-яЁё]/.test(uz), raw).toBe(false);
+      expect(uz.toLowerCase()).toContain(fragment.toLowerCase());
+    }
+  });
+
+  it("системные примечания движений переводятся, пользовательские — нет", () => {
+    expect(localizeNote("Начальный остаток", "uz")).toBe("Boshlang'ich qoldiq");
+    expect(localizeNote("Импорт из Excel", "uz")).toBe("Excel dan import");
+    expect(localizeNote("Начальный остаток", "ru")).toBe("Начальный остаток");
+    expect(localizeNote("Клиент попросил отложить", "uz")).toBe("Клиент попросил отложить");
+    expect(localizeNote(null, "uz")).toBe("");
   });
 });

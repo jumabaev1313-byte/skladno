@@ -1,16 +1,20 @@
 import { prisma } from "@/lib/db";
 import { me } from "@/lib/session";
 import {
-  asPeriod, fmtDate, fmtDateShort, fmtTime, isLow, periodStart, purchaseTarget,
-  STATUS_LABEL, toCsv,
+  asPeriod, fmtDate, fmtDateShort, fmtTime, isLow, periodStart, purchaseTarget, toCsv,
 } from "@/lib/format";
 import { getAvailableStockMap } from "@/lib/reservations";
+import { getLocale } from "@/lib/locale";
+import { dict } from "@/lib/i18n";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: Promise<{ kind: string }> }) {
   const u = await me();
-  if (!u) return new Response("Нет доступа", { status: 401 });
+  const locale = await getLocale();
+  const t = dict[locale].exportCsv;
+  const c = dict[locale].common;
+  if (!u) return new Response(t.denied, { status: 401 });
 
   const { kind } = await params;
   const url = new URL(req.url);
@@ -25,14 +29,14 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
     });
     const availableMap = await getAvailableStockMap(u.companyId, products.map((p) => p.id));
     rows = [
-      ["Наименование", "Код", "Категория", "Ед. изм.", "Остаток", "Доступно", "Минимум", "Закупка", "Продажа", "Стоимость остатка", "Статус"],
+      [...t.productHeaders],
       ...products.map((p) => {
         const qty = p.stock?.quantity ?? 0;
         const available = availableMap.get(p.id)?.available ?? qty;
         return [
-          p.name, p.code ?? "", p.category ?? "Другое", p.unit, qty, available, p.minStock,
+          p.name, p.code ?? "", p.category ?? c.other, p.unit, qty, available, p.minStock,
           p.purchasePrice ?? "", p.salePrice ?? "", qty * (p.purchasePrice ?? 0),
-          isLow(qty, p.minStock) ? "Ниже минимума" : "В наличии",
+          isLow(qty, p.minStock) ? t.low : t.inStock,
         ];
       }),
     ];
@@ -45,7 +49,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
     });
     const availableMap = await getAvailableStockMap(u.companyId, products.map((p) => p.id));
     rows = [
-      ["Наименование", "Код", "Ед. изм.", "Остаток", "Доступно", "Минимум", "Целевой запас", "Докупить", "Цена закупки", "Сумма"],
+      [...t.purchaseHeaders],
       ...products
         .map((p) => {
           const qty = p.stock?.quantity ?? 0;
@@ -68,8 +72,15 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
       orderBy: { createdAt: "desc" },
     });
     rows = [
-      ["Номер", "Клиент", "Дата приёма", "Срок", "Статус", "Движений"],
-      ...orders.map((o) => [o.number, o.clientName, fmtDateShort(o.createdAt), o.dueDate ? fmtDateShort(o.dueDate) : "", STATUS_LABEL[o.status] ?? o.status, o._count.movements]),
+      [...t.orderHeaders],
+      ...orders.map((o) => [
+        o.number,
+        o.clientName,
+        fmtDateShort(o.createdAt),
+        o.dueDate ? fmtDateShort(o.dueDate) : "",
+        c.statusLabel[o.status as keyof typeof c.statusLabel] ?? o.status,
+        o._count.movements,
+      ]),
     ];
     name = "zakazy";
   } else if (kind === "movements") {
@@ -89,17 +100,17 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
       (!q || m.product.name.toLowerCase().includes(q) || (m.product.code ?? "").toLowerCase().includes(q) || m.user.name.toLowerCase().includes(q))
     );
     rows = [
-      ["Дата", "Время", "Тип", "Товар", "Код", "Количество", "Ед. изм.", "Сотрудник", "Источник", "Заказ", "Клиент", "Основание"],
+      [...t.movementHeaders],
       ...list.map((m) => [
-        fmtDateShort(m.createdAt), fmtTime(m.createdAt), m.type === "IN" ? "Приход" : "Расход",
+        fmtDateShort(m.createdAt), fmtTime(m.createdAt), m.type === "IN" ? c.in : c.out,
         m.product.name, m.product.code ?? "", m.quantity, m.product.unit,
-        m.user.name, m.source === "bot" ? "Бот" : "Веб",
+        m.user.name, m.source === "bot" ? c.bot : c.web,
         m.order?.number ?? "", m.order?.clientName ?? "", m.note ?? "",
       ]),
     ];
     name = "dvizheniya";
   } else {
-    return new Response("Неизвестный отчёт", { status: 404 });
+    return new Response(t.unknownReport, { status: 404 });
   }
 
   // Выгрузка данных: фиксируем, кто и когда выгрузил. userId может быть null,

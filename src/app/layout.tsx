@@ -2,20 +2,24 @@ import type { Metadata, Viewport } from "next";
 import { getLocale } from "@/lib/locale";
 import { me } from "@/lib/session";
 import { prisma } from "@/lib/db";
+import { dict } from "@/lib/i18n";
 import "./globals.css";
 
 const baseUrl = process.env.APP_URL || "https://skladno-lovat.vercel.app";
 
-export const metadata: Metadata = {
-  metadataBase: new URL(baseUrl),
-  title: {
-    default: "Складно — складской учёт / Ombor hisobi",
-    template: "%s — Складно",
-  },
-  description:
-    "Учёт склада и остатков для небольших магазинов и складов. Приход, расход и отчёты — прямо в Telegram. / Kichik do‘kon va omborlar uchun qoldiq hisobi.",
-  applicationName: "Складно",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const locale = await getLocale();
+  const m = dict[locale].meta;
+  return {
+    metadataBase: new URL(baseUrl),
+    title: {
+      default: m.titleDefault,
+      template: m.titleTemplate,
+    },
+    description: m.description,
+    applicationName: m.applicationName,
+  };
+}
 
 export const viewport: Viewport = {
   width: "device-width",

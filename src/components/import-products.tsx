@@ -202,7 +202,8 @@ export function ImportProducts({ existingNames, locale = "ru" }: { existingNames
   }
 
   function downloadTemplate() {
-    const csv = "\uFEFFНазвание;Остаток;Минимум;Цена;Штрихкод\r\nПрофиль белый 60 мм;120;30;45000;4601234567890\r\nСтеклопакет 4-16-4;40;10;120000;\r\n";
+    const t = dict[locale].importTemplate;
+    const csv = "\uFEFF" + [t.header, t.sample1, t.sample2].map((row) => row.join(";")).join("\r\n") + "\r\n";
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;

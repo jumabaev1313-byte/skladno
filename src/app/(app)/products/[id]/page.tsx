@@ -9,6 +9,7 @@ import { Empty, Notice, PageHead, StatusBadge } from "@/components/ui";
 import { fmtDateTime, fmtMoney, isLow, pluralWord } from "@/lib/format";
 import { dict } from "@/lib/i18n";
 import { getLocale } from "@/lib/locale";
+import { localizeNote } from "@/lib/messages";
 
 export const dynamic = "force-dynamic";
 
@@ -100,7 +101,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                         <td data-label={d.thType}>{m.type === "IN" ? <StatusBadge tone="success" label={c.in} icon="arrowDown" /> : <StatusBadge tone="danger" label={c.out} icon="arrowUp" />}</td>
                         <td data-label={d.thQty} className={`num strong ${m.type === "IN" ? "qty-in" : "qty-out"}`}>{m.type === "IN" ? "+" : "−"}{m.quantity} {p.unit}</td>
                         <td data-label={d.thEmployee}>{m.user.name}</td>
-                        <td data-label={d.thOrder} className="muted">{m.order ? `№ ${m.order.number}` : m.note || "—"}</td>
+                        <td data-label={d.thOrder} className="muted">{m.order ? `№ ${m.order.number}` : localizeNote(m.note, locale) || "—"}</td>
                       </tr>
                     ))}
                   </tbody>

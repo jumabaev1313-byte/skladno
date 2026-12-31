@@ -9,6 +9,7 @@ import { Empty, Notice, PageHead, StatusBadge } from "@/components/ui";
 import { STATUS_TONE, fmtDate, fmtDateTime, pluralWord, toDateInput } from "@/lib/format";
 import { dict } from "@/lib/i18n";
 import { getLocale } from "@/lib/locale";
+import { localizeNote } from "@/lib/messages";
 import { getAvailableStockMap } from "@/lib/reservations";
 
 export const dynamic = "force-dynamic";
@@ -241,7 +242,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                         <div className="small">
                           <b>{m.user.name}</b> {m.type === "OUT" ? d.issuedVerb : d.receivedVerb} {m.quantity} {m.product.unit} — {m.product.name}
                         </div>
-                        <div className="small muted">{fmtDateTime(m.createdAt, locale)}{m.note ? ` · ${m.note}` : ""}</div>
+                        <div className="small muted">{fmtDateTime(m.createdAt, locale)}{m.note ? ` · ${localizeNote(m.note, locale)}` : ""}</div>
                       </div>
                     </div>
                   ))}

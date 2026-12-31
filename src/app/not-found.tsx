@@ -1,25 +1,11 @@
 import Link from "next/link";
 import { Icon } from "@/components/icon";
 import { getLocale } from "@/lib/locale";
-
-const COPY = {
-  ru: {
-    title: "Страница не найдена",
-    text: "Возможно, ссылка устарела или запись была удалена.",
-    home: "На главную",
-    products: "К товарам",
-  },
-  uz: {
-    title: "Sahifa topilmadi",
-    text: "Ehtimol, havola eskirgan yoki yozuv o'chirilgan.",
-    home: "Bosh sahifaga",
-    products: "Tovarlarga",
-  },
-} as const;
+import { dict } from "@/lib/i18n";
 
 export default async function NotFound() {
   const locale = await getLocale();
-  const d = COPY[locale];
+  const d = dict[locale].notFound;
   return (
     <div className="empty" style={{ maxWidth: 520, margin: "48px auto" }}>
       <Icon name="search" size={30} className="ico" />

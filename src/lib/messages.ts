@@ -35,6 +35,9 @@ const DYNAMIC_UZ: [RegExp, (m: RegExpMatchArray) => string][] = [
   ],
   [/Не задан коэффициент для единицы "(.+)"/, (m) => `«${m[1]}» birligi uchun koeffitsiyent topilmadi`],
   [/Должно выполняться: .+/, () => "Bajarilishi kerak: past qoldiq kunlari < prognoz kunlari < eskirish kunlari"],
+  [/За один раз можно импортировать не больше (\d+) товаров/, (m) => `Bir marta import qilishda ko'pi bilan ${m[1]} ta tovar bo'lishi mumkin`],
+  [/Товар «(.+)» уже есть в базе/, (m) => `«${m[1]}» tovari bazada allaqachon bor`],
+  [/Штрихкод «(.+)» уже есть в этой компании/, (m) => `«${m[1]}» shtrixkodi ushbu kompaniyada allaqachon bor`],
 ];
 
 const STATIC_UZ: Record<string, string> = {
@@ -82,6 +85,13 @@ const STATIC_UZ: Record<string, string> = {
   "План должен быть целым числом в сумах": "Reja so'mda butun son bo'lishi kerak",
   "Ссылка недействительна или устарела. Запросите новую в боте.": "Havola yaroqsiz yoki eskirgan. Botda yangisini so'rang.",
   "Не удалось сохранить строку": "Qatorni saqlab bo'lmadi",
+  "Импорт доступен владельцу и кладовщику": "Import faqat egasi va omborchi uchun ochiq",
+  "Нет строк для импорта": "Import uchun qatorlar yo'q",
+  "Пустое или слишком длинное название": "Nomi bo'sh yoki juda uzun",
+  "Остаток должен быть целым числом ≥ 0": "Qoldiq 0 dan katta yoki teng butun son bo'lishi kerak",
+  "Минимум должен быть целым числом ≥ 0": "Minimum 0 dan katta yoki teng butun son bo'lishi kerak",
+  "Штрихкод слишком длинный": "Shtrixkod juda uzun",
+  "Цена должна быть целым числом ≥ 0": "Narx 0 dan katta yoki teng butun son bo'lishi kerak",
   // Успешные сообщения, которые приходят через ?ok=
   "Резерв снят": "Rezerv olib tashlandi",
   "Товар добавлен": "Tovar qo'shildi",
@@ -106,6 +116,14 @@ const RETURN_REASONS = ["Излишек", "Брак", "Ошибка выдачи
 const RETURN_REASONS_UZ = ["Ortiqcha", "Nuqson", "Berishda xato", "Boshqa"];
 const REASONS_UZ = ["Umumiy ehtiyoj", "Ta'mirlash", "Nuqson", "Boshqa"];
 
+// Системные примечания к движениям сохраняются в БД по-русски (как и коды
+// операций), но в UZ-интерфейсе показываем их перевод. Произвольные заметки
+// пользователей не переводим.
+const SYSTEM_NOTES_UZ: Record<string, string> = {
+  "Начальный остаток": "Boshlang'ich qoldiq",
+  "Импорт из Excel": "Excel dan import",
+};
+
 /** Значение причины сохраняется как есть (БД/бот), на экране показываем перевод. */
 export function localizeReason(raw: string, locale: Locale): string {
   if (locale === "ru") return raw;
@@ -114,6 +132,14 @@ export function localizeReason(raw: string, locale: Locale): string {
   const i = REASONS.indexOf(raw);
   if (i >= 0) return REASONS_UZ[i];
   return raw;
+}
+
+/** Переводит только известные системные примечания; пользовательские заметки остаются как есть. */
+export function localizeNote(raw: string | null | undefined, locale: Locale): string {
+  const text = (raw ?? "").trim();
+  if (!text) return "";
+  if (locale === "ru") return text;
+  return SYSTEM_NOTES_UZ[text] ?? text;
 }
 
 export function localizeMessage(raw: string, locale: Locale): string {

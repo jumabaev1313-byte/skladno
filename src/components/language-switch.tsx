@@ -11,7 +11,7 @@ export function LanguageSwitch({ locale, className = "" }: { locale: Locale; cla
         value="ru"
         className={`lang-btn${locale === "ru" ? " active" : ""}`}
         aria-pressed={locale === "ru"}
-        title={dict.ru.settings.ruLabel}
+        title={d.ruLabel}
       >
         RU
       </button>
