@@ -1,4 +1,4 @@
-import Link from "next/link";
+﻿import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { need } from "@/lib/session";
 import { addProductAction } from "@/app/actions";
@@ -16,8 +16,8 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const u = await need();
   const locale = await getLocale();
   const d = dict[locale].products;
+  const c = dict[locale].common;
   const w = (n: number, forms: readonly [string, string, string]) => (locale === "uz" ? forms[0] : plural(n, forms));
-  const other = locale === "uz" ? "Boshqa" : "Другое";
   const sp = await searchParams;
   const q = str(sp.q).trim().toLowerCase();
   const cat = str(sp.cat);
@@ -35,14 +35,14 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
 
   const categories = new Map<string, number>();
   for (const p of active) {
-    const c = p.category || other;
-    categories.set(c, (categories.get(c) ?? 0) + 1);
+    const key = p.category || c.other;
+    categories.set(key, (categories.get(key) ?? 0) + 1);
   }
 
   const lowAll = active.filter((p) => isLow(p.stock?.quantity ?? 0, p.minStock));
 
   let list = showArchived ? archived : active;
-  if (cat) list = list.filter((p) => (p.category || other) === cat);
+  if (cat) list = list.filter((p) => (p.category || c.other) === cat);
   if (onlyLow) list = list.filter((p) => isLow(p.stock?.quantity ?? 0, p.minStock));
   if (q) list = list.filter((p) => p.name.toLowerCase().includes(q) || (p.code ?? "").toLowerCase().includes(q));
 
@@ -164,7 +164,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                           </Link>
                         </td>
                         <td data-label={d.thCode} className="muted num">{p.code || "—"}</td>
-                        <td data-label={d.thCategory}>{p.category ? <span className="badge neutral">{p.category}</span> : <span className="muted">{d.other}</span>}</td>
+                        <td data-label={d.thCategory}>{p.category ? <span className="badge neutral">{p.category}</span> : <span className="muted">{c.other}</span>}</td>
                         <td data-label={d.thUnit} className="muted">{p.unit}</td>
                         <td data-label={d.thStock} className="right num strong" style={low ? { color: "var(--amber)" } : undefined}>{qty}</td>
                         <td data-label={d.thAvailable} className="right num" title={stock?.reserved ? `${d.reserved}: ${stock.reserved}` : undefined}>
@@ -203,7 +203,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
             <div className="form-row three">
               <div className="field">
                 <label htmlFor="name">{d.name} {d.required}</label>
-                <input id="name" className="input" name="name" placeholder={locale === "uz" ? "Masalan, Profil oq 60 mm" : "Например, Профиль белый 60 мм"} required />
+                <input id="name" className="input" name="name" placeholder={c.placeholderProductName} required />
               </div>
               <div className="field">
                 <label htmlFor="code">{d.code}</label>
@@ -217,18 +217,15 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
             <div className="form-row three">
               <div className="field">
                 <label htmlFor="category">{d.category}</label>
-                <input id="category" className="input" name="category" list="cats" placeholder={locale === "uz" ? "Profil" : "Профиль"} />
+                <input id="category" className="input" name="category" list="cats" placeholder={c.placeholderCategory} />
                 <datalist id="cats">
                   {[...categories.keys()].map((c) => <option key={c} value={c} />)}
-                  {(locale === "uz"
-                    ? ["Profil", "Armatura", "Plomba", "Mahkamlagich", "Sarf materiallari", "List", "Qadoq"]
-                    : ["Профиль", "Фурнитура", "Уплотнитель", "Крепёж", "Расходники", "Лист", "Упаковка"]
-                  ).map((c) => <option key={c} value={c} />)}
+                  {[c.catProfile, c.catFittings, c.catSealant, c.catFasteners, c.catConsumables, c.catSheet, c.catPackaging].map((cat) => <option key={cat} value={cat} />)}
                 </datalist>
               </div>
               <div className="field">
                 <label htmlFor="unit">{d.unit}</label>
-                <input id="unit" className="input" name="unit" placeholder={locale === "uz" ? "dona, m, kg, to'plam" : "шт., м, кг, компл."} />
+                <input id="unit" className="input" name="unit" placeholder={c.placeholderUnit} />
               </div>
               <div className="field">
                 <label htmlFor="minStock">{d.minStock}</label>
@@ -238,11 +235,11 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
             <div className="form-row">
               <div className="field">
                 <label htmlFor="baseUnit">{d.baseUnit}</label>
-                <input id="baseUnit" className="input" name="baseUnit" placeholder={locale === "uz" ? "dona, m, kg" : "шт., м, кг"} defaultValue={locale === "uz" ? "dona" : "шт."} />
+                <input id="baseUnit" className="input" name="baseUnit" placeholder={c.placeholderBaseUnit} defaultValue={c.unitPiece} />
               </div>
               <div className="field">
                 <label htmlFor="unitConversions">{d.conversions}</label>
-                <input id="unitConversions" className="input" name="unitConversions" placeholder={locale === "uz" ? "qadoq=10, quti=50" : "упаковка=10, коробка=50"} />
+                <input id="unitConversions" className="input" name="unitConversions" placeholder={c.conversionExample} />
                 <div className="field-hint">{d.conversionsHint}</div>
               </div>
             </div>
@@ -253,7 +250,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
             <div className="form-row three">
               <div className="field">
                 <label htmlFor="targetStock">{d.target}</label>
-                <input id="targetStock" className="input" name="targetStock" type="number" min="0" step="1" placeholder={locale === "uz" ? "Masalan, 100" : "Например, 100"} inputMode="numeric" />
+                <input id="targetStock" className="input" name="targetStock" type="number" min="0" step="1" placeholder={c.placeholderTargetStock} inputMode="numeric" />
               </div>
               <div className="field">
                 <label htmlFor="purchasePrice">{d.purchasePrice}</label>

@@ -19,8 +19,6 @@ import { localizeMessage } from "@/lib/messages";
 import { FORECAST_RULE_TEXT, validateForecastSettings } from "@/lib/settings";
 import { appTimezone } from "@/lib/time";
 import { botDeepLink, botUrl } from "@/lib/telegram";
-import { getLocale } from "@/lib/locale";
-import { dict } from "@/lib/i18n";
 
 export const dynamic = "force-dynamic";
 
@@ -47,7 +45,6 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
     prisma.user.count({ where: { companyId: u.companyId } }),
   ]);
   if (!company || !user) return null;
-  const locale = await getLocale(company.language);
   const billingText = dict[locale].billing;
   const myLinks = user.telegramLinks;
 

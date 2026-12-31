@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { need } from "@/lib/session";
 import { Icon } from "@/components/icon";
 import { Badge, Empty, PageHead, Stat } from "@/components/ui";
-import { dict, STATUS_LABEL_UZ } from "@/lib/i18n";
+import { dict } from "@/lib/i18n";
 import { getLocale } from "@/lib/locale";
 import {
   STATUS_LABEL, STATUS_TONE, fmtDate, fmtMoneyShort, fmtTime, isLow, movesWord,
@@ -41,7 +41,7 @@ export default async function Home() {
     prisma.user.count({ where: { companyId: u.companyId, telegramLinks: { some: { isActive: true } } } }),
   ]);
 
-  const categories = new Set(products.map((p) => p.category || d.other)).size;
+  const categories = new Set(products.map((p) => p.category || c.other)).size;
   const low = lowAll.filter((p) => isLow(p.stock?.quantity ?? 0, p.minStock));
   const activeCount = await prisma.order.count({ where: { companyId: u.companyId, status: { in: ["in_work", "ready"] } } });
   const inToday = today.filter((m) => m.type === "IN").length;
@@ -225,7 +225,7 @@ export default async function Home() {
                       <small>{o.dueDate ? `${d.due} ${fmtDate(o.dueDate, locale)}` : d.noDue} · {locale === "uz" ? `${o._count.movements} ${d.movesWord[0]}` : movesWord(o._count.movements)}</small>
                     </span>
                     <span className="list-side">
-                      <Badge tone={STATUS_TONE[o.status]}>{(locale === "uz" ? STATUS_LABEL_UZ[o.status] : null) ?? STATUS_LABEL[o.status] ?? o.status}</Badge>
+                      <Badge tone={STATUS_TONE[o.status]}>{c.statusLabel[o.status as keyof typeof c.statusLabel] ?? STATUS_LABEL[o.status] ?? o.status}</Badge>
                     </span>
                   </Link>
                 ))

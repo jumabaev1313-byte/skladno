@@ -13,7 +13,8 @@ import { getLocale } from "@/lib/locale";
 
 export const dynamic = "force-dynamic";
 
-const RETURN_REASONS = ["Излишек / Ortiqcha", "Брак / Brak", "Ошибка выдачи / Berishda xato", "Другое / Boshqa"];
+// Канонические значения причин (как в messages.ts); подписи берутся из словаря.
+const RETURN_REASON_VALUES = ["Излишек", "Брак", "Ошибка выдачи", "Другое"];
 
 export default async function Page({ searchParams }: { searchParams: SP }) {
   noStore();
@@ -63,8 +64,8 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                 </div>
                 <div className="field">
                   <label>{d.reasonLabel}</label>
-                  <select className="select" name="reason" required defaultValue={RETURN_REASONS[0]}>
-                    {RETURN_REASONS.map((r, i) => <option key={r} value={r}>{d.reasons[i]}</option>)}
+                  <select className="select" name="reason" required defaultValue={RETURN_REASON_VALUES[0]}>
+                    {RETURN_REASON_VALUES.map((value, i) => <option key={value} value={value}>{d.reasons[i]}</option>)}
                   </select>
                 </div>
               </div>

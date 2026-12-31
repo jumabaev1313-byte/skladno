@@ -49,7 +49,7 @@ export default async function ActivatePage({
           </div>
           <div className="card card-pad">
             <h2 style={{ fontSize: 24, letterSpacing: "-.01em", marginBottom: 6 }}>{d.title}</h2>
-            <Flash sp={Promise.resolve(sp)} />
+            <Flash sp={Promise.resolve(sp)} locale={locale} />
             {children}
           </div>
         </div>

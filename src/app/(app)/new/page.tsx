@@ -75,7 +75,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                   <select className="select" name="productId" required defaultValue="">
                     <option value="" disabled>{d.selectProduct}</option>
                     {products.map((p) => {
-                      const base = p.baseUnit || p.unit || (locale === "uz" ? "dona" : "шт.");
+                      const base = p.baseUnit || p.unit || c.unitPiece;
                       const free = availableMap.get(p.id)?.available ?? (p.stock?.quantity ?? 0);
                       return (
                         <option key={p.id} value={p.id}>
@@ -111,8 +111,8 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                   </div>
                   <div className="field">
                     <label>{d.unitLabel}</label>
-                    <select className="select" name="unit" defaultValue={products[0]?.baseUnit || products[0]?.unit || (locale === "uz" ? "dona" : "шт.")}>
-                      {Array.from(new Set(products.flatMap((p) => [p.baseUnit || p.unit || (locale === "uz" ? "dona" : "шт."), ...p.unitConversions.map((c) => c.unit)]))).map((unit) => (
+                    <select className="select" name="unit" defaultValue={products[0]?.baseUnit || products[0]?.unit || c.unitPiece}>
+                      {Array.from(new Set(products.flatMap((p) => [p.baseUnit || p.unit || c.unitPiece, ...p.unitConversions.map((c) => c.unit)]))).map((unit) => (
                         <option key={unit} value={unit}>{unit}</option>
                       ))}
                     </select>

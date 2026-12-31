@@ -181,11 +181,11 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
               <div className="form-row three">
                 <div className="field">
                   <label>{d.categoryLabel}</label>
-                  <input className="input" name="category" defaultValue={p.category ?? ""} placeholder={locale === "uz" ? "Profil" : "Профиль"} />
+                  <input className="input" name="category" defaultValue={p.category ?? ""} placeholder={c.placeholderCategory} />
                 </div>
                 <div className="field">
                   <label>{d.unitLabel}</label>
-                  <input className="input" name="unit" defaultValue={p.unit} placeholder={locale === "uz" ? "dona, m, kg, to'plam" : "шт., м, кг, компл."} />
+                  <input className="input" name="unit" defaultValue={p.unit} placeholder={c.placeholderUnit} />
                 </div>
                 <div className="field">
                   <label>{d.minLabel}</label>
@@ -195,7 +195,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
               <div className="form-row">
                 <div className="field">
                   <label>{d.baseUnitLabel}</label>
-                  <input className="input" name="baseUnit" defaultValue={p.baseUnit || p.unit} placeholder={locale === "uz" ? "dona, m, kg" : "шт., м, кг"} />
+                  <input className="input" name="baseUnit" defaultValue={p.baseUnit || p.unit} placeholder={c.placeholderBaseUnit} />
                 </div>
                 <div className="field">
                   <label>{d.conversionsLabel}</label>
@@ -203,7 +203,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                     className="input"
                     name="unitConversions"
                     defaultValue={p.unitConversions.map((cv) => `${cv.unit}=${cv.factor}`).join(", ")}
-                    placeholder={locale === "uz" ? "qadoq=10, metr=2, yog'och=6" : "упаковка=10, метр=2, хлыст=6"}
+                    placeholder={c.conversionEditExample}
                   />
                   <div className="small muted">{d.conversionsHint}</div>
                 </div>

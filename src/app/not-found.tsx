@@ -1,8 +1,6 @@
 import Link from "next/link";
-import { cookies } from "next/headers";
 import { Icon } from "@/components/icon";
-import { normalizeLocale } from "@/lib/i18n";
-import { LOCALE_COOKIE } from "@/lib/i18n";
+import { getLocale } from "@/lib/locale";
 
 const COPY = {
   ru: {
@@ -20,8 +18,7 @@ const COPY = {
 } as const;
 
 export default async function NotFound() {
-  const value = (await cookies()).get(LOCALE_COOKIE)?.value;
-  const locale = normalizeLocale(value);
+  const locale = await getLocale();
   const d = COPY[locale];
   return (
     <div className="empty" style={{ maxWidth: 520, margin: "48px auto" }}>

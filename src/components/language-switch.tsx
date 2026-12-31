@@ -1,7 +1,8 @@
 import { setLocaleAction } from "@/app/i18n-actions";
-import type { Locale } from "@/lib/i18n";
+import { dict, type Locale } from "@/lib/i18n";
 
 export function LanguageSwitch({ locale, className = "" }: { locale: Locale; className?: string }) {
+  const d = dict[locale].settings;
   return (
     <form action={setLocaleAction} className={`lang-switch${className ? " " + className : ""}`} aria-label="RU / UZ">
       <button
@@ -10,7 +11,7 @@ export function LanguageSwitch({ locale, className = "" }: { locale: Locale; cla
         value="ru"
         className={`lang-btn${locale === "ru" ? " active" : ""}`}
         aria-pressed={locale === "ru"}
-        title="Русский"
+        title={dict.ru.settings.ruLabel}
       >
         RU
       </button>
@@ -20,7 +21,7 @@ export function LanguageSwitch({ locale, className = "" }: { locale: Locale; cla
         value="uz"
         className={`lang-btn${locale === "uz" ? " active" : ""}`}
         aria-pressed={locale === "uz"}
-        title="Oʻzbekcha"
+        title={d.uzLabel}
       >
         UZ
       </button>

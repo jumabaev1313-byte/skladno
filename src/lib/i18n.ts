@@ -473,7 +473,7 @@ const baseDict = {
       statLow: "Minimumdan past",
       statMovements: "Bugungi harakatlar",
       statValue: "Qoldiq qiymati",
-      inCategories: "",
+      inCategories: "Jami",
       categories: ["toifada", "toifada", "toifada"],
       needPurchase: "Xarid talab qilinadi",
       allNorms: "Barcha zaxiralar me’yorda",
