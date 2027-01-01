@@ -18,6 +18,7 @@ import { tooManyAttempts, registerFailedAttempt, clearAttempts } from "@/lib/rat
 import { createBindCode } from "@/lib/telegram-links";
 import { consumeLoginToken, safeRedirect } from "@/lib/login-tokens";
 import { getClientIp } from "@/lib/request-ip";
+import { getLocale } from "@/lib/locale";
 import {
   activatePlanLink,
   createPlanLink,
@@ -35,6 +36,9 @@ import { createExpense } from "@/lib/admin-actions";
 import { localDateToUtc } from "@/lib/admin-metrics";
 
 const t = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+
+/** Единица по умолчанию, если форма её не передала (совпадает с подписью в словаре). */
+const defaultUnit = async () => ((await getLocale()) === "uz" ? "dona" : "шт.");
 
 const safeBack = (value: string, fallback: string) =>
   value.startsWith("/") && !value.startsWith("//") && !/[\\\r\n]/.test(value) ? value : fallback;
@@ -233,7 +237,7 @@ async function move(type: "IN" | "OUT", f: FormData) {
     allow(u.role, type === "IN" ? ["owner", "warehouse"] : ["owner", "warehouse", "production", "manager"]);
     const productId = t(f, "productId");
     const quantity = Number(t(f, "quantity"));
-    const unit = t(f, "unit") || "шт.";
+    const unit = t(f, "unit") || (await defaultUnit());
     const orderId = t(f, "orderId") || null;
     const reason = t(f, "reason");
     const note = t(f, "note");
@@ -400,7 +404,7 @@ export async function addProductAction(f: FormData) {
     const name = t(f, "name"), min = asInt(t(f, "minStock") || "0", 0);
     if (!name || !Number.isFinite(min) || min < 0)
       throw new AppError("Укажите название и минимальный остаток (целое число, не меньше 0)");
-    const unit = t(f, "unit") || "шт.";
+    const unit = t(f, "unit") || (await defaultUnit());
     const baseUnit = t(f, "baseUnit") || unit;
     const conversions = parseUnitConversions(t(f, "unitConversions"));
     if (conversions.some((c) => c.unit.toLocaleLowerCase() === baseUnit.toLocaleLowerCase())) {
@@ -449,7 +453,7 @@ export async function updateProductAction(f: FormData) {
     const min = asInt(t(f, "minStock") || "0", 0);
     if (!name || !Number.isFinite(min) || min < 0)
       throw new AppError("Укажите название и минимальный остаток (целое число, не меньше 0)");
-    const unit = t(f, "unit") || "шт.";
+    const unit = t(f, "unit") || (await defaultUnit());
     const baseUnit = t(f, "baseUnit") || unit;
     const conversions = parseUnitConversions(t(f, "unitConversions"));
     if (conversions.some((c) => c.unit.toLocaleLowerCase() === baseUnit.toLocaleLowerCase())) {

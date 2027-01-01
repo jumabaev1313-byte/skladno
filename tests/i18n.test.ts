@@ -1,6 +1,26 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { dict } from "../src/lib/i18n";
 import { localizeMessage, localizeNote, localizeReason } from "../src/lib/messages";
+
+/** Извлекает однострочные русские литералы из исходников серверных сообщений. */
+function cyrillicLiterals(files: string[], onlyThrows = false): string[] {
+  const out = new Set<string>();
+  for (const file of files) {
+    const src = readFileSync(join(process.cwd(), file), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    for (const line of src.split(/\r?\n/)) {
+      if (onlyThrows && !/throw new\s+\w+\(/.test(line)) continue;
+      if (/\bconsole\./.test(line) || line.includes("${") || /defaultUnit/.test(line)) continue;
+      for (const m of line.matchAll(/"([^"\\]*(?:\\.[^"\\]*)*)"/g)) {
+        if (/[А-Яа-яЁё]/.test(m[1])) out.add(m[1]);
+      }
+    }
+  }
+  return [...out];
+}
 
 type Tree = Record<string, unknown>;
 
@@ -170,5 +190,34 @@ describe("локализация серверных ошибок и причин
     expect(localizeNote("Начальный остаток", "ru")).toBe("Начальный остаток");
     expect(localizeNote("Клиент попросил отложить", "uz")).toBe("Клиент попросил отложить");
     expect(localizeNote(null, "uz")).toBe("");
+  });
+
+  it("каждый русский литерал серверных действий имеет UZ-перевод (ловит новые непереведённые строки)", () => {
+    // Канонические системные примечания хранятся по-русски в БД и переводятся при показе.
+    const canonicalNotes = new Set(["Начальный остаток", "Импорт из Excel"]);
+    const literals = cyrillicLiterals(["src/app/actions.ts"]).filter((s) => !canonicalNotes.has(s));
+    expect(literals.length).toBeGreaterThan(40);
+    const leaked = literals
+      .map((raw) => ({ raw, uz: localizeMessage(raw, "uz") }))
+      .filter((x) => /[А-Яа-яЁё]/.test(x.uz));
+    expect(leaked).toEqual([]);
+  });
+
+  it("ошибки валидации в lib тоже переводятся в UZ", () => {
+    const literals = cyrillicLiterals(
+      [
+        "src/lib/movements.ts",
+        "src/lib/reservations.ts",
+        "src/lib/returns.ts",
+        "src/lib/units.ts",
+        "src/lib/settings.ts",
+      ],
+      true,
+    );
+    expect(literals.length).toBeGreaterThan(10);
+    const leaked = literals
+      .map((raw) => ({ raw, uz: localizeMessage(raw, "uz") }))
+      .filter((x) => /[А-Яа-яЁё]/.test(x.uz));
+    expect(leaked).toEqual([]);
   });
 });

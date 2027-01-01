@@ -47,12 +47,16 @@ vi.mock("next/link", async () => {
   };
 });
 
-// Flash is async and reads searchParams; message localisation is covered by
-// the dictionary/message tests, while page rendering should stay synchronous.
-vi.mock("@/components/flash", () => ({
-  Flash: () => null,
-}));
+// Pages render the async Flash server component; renderToStaticMarkup cannot
+// suspend on it, so page cases stub Flash and the real component is tested separately.
+vi.mock("@/components/flash", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/flash")>();
+  return { Flash: () => null, renderFlash: actual.Flash };
+});
 
+import { renderFlash } from "../src/components/flash";
+import NotFoundPage from "../src/app/not-found";
+import LoginTgPage from "../src/app/login/tg/page";
 import DashboardPage from "../src/app/(app)/dashboard/page";
 import ProductsPage from "../src/app/(app)/products/page";
 import ProductDetailPage from "../src/app/(app)/products/[id]/page";
@@ -316,6 +320,31 @@ for (const locale of ["uz", "ru"] as Locale[]) {
       const tree = await pageCase.render(ctx);
       const html = renderToStaticMarkup(tree as any);
       assertRendered(html, locale, pageCase.name);
+    });
+
+    it("flash localizes server errors, ok and duplicate messages", async () => {
+      const html = renderToStaticMarkup(
+        await renderFlash({
+          sp: spWith({
+            e: "Нет доступа к этому действию",
+            ok: "Товар добавлен",
+            dup: "Недостаточно на складе: «Profil oq 60 mm»",
+          }),
+          locale,
+        }) as any,
+      );
+      assertRendered(html, locale, "flash");
+    });
+
+    it("not-found page", async () => {
+      assertRendered(renderToStaticMarkup(await NotFoundPage() as any), locale, "not-found");
+    });
+
+    it("login/tg page", async () => {
+      const html = renderToStaticMarkup(
+        await LoginTgPage({ searchParams: spWith({ e: "Ссылка недействительна или устарела. Запросите новую в боте." }) }) as any,
+      );
+      assertRendered(html, locale, `login-tg-${locale}`);
     });
 
     it("app-shell navigation and chrome", () => {
