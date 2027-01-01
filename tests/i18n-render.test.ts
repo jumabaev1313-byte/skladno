@@ -54,7 +54,7 @@ vi.mock("@/components/flash", async (importOriginal) => {
   return { Flash: () => null, renderFlash: actual.Flash };
 });
 
-import { renderFlash } from "../src/components/flash";
+import { Flash as renderFlash } from "../src/components/flash";
 import NotFoundPage from "../src/app/not-found";
 import ErrorPage from "../src/app/error";
 import LoginTgPage from "../src/app/login/tg/page";
@@ -371,18 +371,15 @@ for (const locale of ["uz", "ru"] as Locale[]) {
       assertRendered(form, locale, "inventory-form");
       const d = dict[locale].dialog;
       const dialog = renderToStaticMarkup(
-        createElement(
-          ConfirmDialog,
-          {
-            title: d.inventoryTitle,
-            description: d.inventoryText,
-            confirmLabel: d.inventoryConfirm,
-            cancelLabel: d.inventoryDismiss,
-            locale,
-            onConfirm: () => {},
-          },
-          createElement("button", { type: "button" }, d.inventorySubmit),
-        ),
+        createElement(ConfirmDialog, {
+          title: d.inventoryTitle,
+          description: d.inventoryText,
+          confirmLabel: d.inventoryConfirm,
+          cancelLabel: d.inventoryDismiss,
+          locale,
+          onConfirm: () => {},
+          children: createElement("button", { type: "button" }, d.inventorySubmit),
+        }),
       );
       assertRendered(dialog, locale, "confirm-dialog");
     });
