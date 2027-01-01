@@ -79,6 +79,7 @@ import ActivatePage from "../src/app/activate/[code]/page";
 import IssuePage from "../src/app/(app)/issue/page";
 import ReceiptPage from "../src/app/(app)/receipt/page";
 import { AppShell } from "../src/components/app-shell";
+import { ImportProducts } from "../src/components/import-products";
 
 type Locale = "ru" | "uz";
 type Ctx = {
@@ -334,6 +335,19 @@ for (const locale of ["uz", "ru"] as Locale[]) {
         }) as any,
       );
       assertRendered(html, locale, "flash");
+    });
+
+    it("import-products client labels", () => {
+      const html = renderToStaticMarkup(
+        createElement(ImportProducts, { existingNames: [], locale }),
+      );
+      assertRendered(html, locale, "import-products-client");
+    });
+
+    it("product form default unit matches locale", async () => {
+      const html = renderToStaticMarkup(await ProductsPage({ searchParams: SP }) as any);
+      const expected = locale === "uz" ? "dona" : "шт.";
+      expect(html, `products: default unit should be ${expected}`).toContain(`name="unit" value="${expected}"`);
     });
 
     it("not-found page", async () => {
