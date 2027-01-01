@@ -4,7 +4,11 @@ import { useEffect, useState } from "react";
 import { dict, type Locale } from "@/lib/i18n";
 
 export default function Error({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
-  const [locale, setLocale] = useState<Locale>("ru");
+  const [locale, setLocale] = useState<Locale>(() => {
+    if (typeof document === "undefined") return "ru";
+    const m = document.cookie.match(/(?:^|; )ui_lang=(ru|uz)(?:;|$)/);
+    return m?.[1] === "uz" ? "uz" : "ru";
+  });
   useEffect(() => {
     console.error(error);
     const m = document.cookie.match(/(?:^|; )ui_lang=(ru|uz)(?:;|$)/);

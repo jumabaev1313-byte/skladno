@@ -56,6 +56,7 @@ vi.mock("@/components/flash", async (importOriginal) => {
 
 import { renderFlash } from "../src/components/flash";
 import NotFoundPage from "../src/app/not-found";
+import ErrorPage from "../src/app/error";
 import LoginTgPage from "../src/app/login/tg/page";
 import DashboardPage from "../src/app/(app)/dashboard/page";
 import ProductsPage from "../src/app/(app)/products/page";
@@ -401,6 +402,19 @@ for (const locale of ["uz", "ru"] as Locale[]) {
 
     it("not-found page", async () => {
       assertRendered(renderToStaticMarkup(await NotFoundPage() as any), locale, "not-found");
+    });
+
+    it("error page uses ui_lang cookie immediately", () => {
+      const prev = (globalThis as any).document;
+      (globalThis as any).document = { cookie: `ui_lang=${locale}` };
+      try {
+        const html = renderToStaticMarkup(
+          createElement(ErrorPage, { error: new Error("boom"), reset: () => {} }),
+        );
+        assertRendered(html, locale, "error-page");
+      } finally {
+        (globalThis as any).document = prev;
+      }
     });
 
     it("login/tg page", async () => {
