@@ -79,7 +79,10 @@ import ActivatePage from "../src/app/activate/[code]/page";
 import IssuePage from "../src/app/(app)/issue/page";
 import ReceiptPage from "../src/app/(app)/receipt/page";
 import { AppShell } from "../src/components/app-shell";
+import { ConfirmDialog } from "../src/components/confirm-dialog";
 import { ImportProducts } from "../src/components/import-products";
+import { InventoryForm } from "../src/components/inventory-form";
+import { dict } from "../src/lib/i18n";
 
 type Locale = "ru" | "uz";
 type Ctx = {
@@ -337,11 +340,49 @@ for (const locale of ["uz", "ru"] as Locale[]) {
       assertRendered(html, locale, "flash");
     });
 
+    it("flash localizes settings validation error", async () => {
+      const html = renderToStaticMarkup(
+        await renderFlash({
+          sp: spWith({ e: "Должно выполняться: дни низкого остатка < дней прогноза < дней залежалости" }),
+          locale,
+        }) as any,
+      );
+      assertRendered(html, locale, "flash-settings");
+    });
+
     it("import-products client labels", () => {
       const html = renderToStaticMarkup(
         createElement(ImportProducts, { existingNames: [], locale }),
       );
       assertRendered(html, locale, "import-products-client");
+    });
+
+    it("inventory form and confirm dialog labels", () => {
+      const form = renderToStaticMarkup(
+        createElement(InventoryForm, {
+          rows: [{ productId: "p1", name: "Sement M500", code: "S-01", unit: "dona", systemQty: 10 }],
+          operationId: "op-1",
+          startedAt: "2026-12-31T00:00:00.000Z",
+          locale,
+        }),
+      );
+      assertRendered(form, locale, "inventory-form");
+      const d = dict[locale].dialog;
+      const dialog = renderToStaticMarkup(
+        createElement(
+          ConfirmDialog,
+          {
+            title: d.inventoryTitle,
+            description: d.inventoryText,
+            confirmLabel: d.inventoryConfirm,
+            cancelLabel: d.inventoryDismiss,
+            locale,
+            onConfirm: () => {},
+          },
+          createElement("button", { type: "button" }, d.inventorySubmit),
+        ),
+      );
+      assertRendered(dialog, locale, "confirm-dialog");
     });
 
     it("product form default unit matches locale", async () => {
