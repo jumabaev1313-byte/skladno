@@ -82,6 +82,7 @@ import { AppShell } from "../src/components/app-shell";
 import { ConfirmDialog } from "../src/components/confirm-dialog";
 import { ImportProducts } from "../src/components/import-products";
 import { InventoryForm } from "../src/components/inventory-form";
+import { PurchaseActions } from "../src/components/purchase-actions";
 import { dict } from "../src/lib/i18n";
 
 type Locale = "ru" | "uz";
@@ -383,6 +384,13 @@ for (const locale of ["uz", "ru"] as Locale[]) {
         ),
       );
       assertRendered(dialog, locale, "confirm-dialog");
+    });
+
+    it("purchase actions client labels", () => {
+      const actions = renderToStaticMarkup(
+        createElement(PurchaseActions, { text: "Sement M500 x 10", locale }),
+      );
+      assertRendered(actions, locale, "purchase-actions");
     });
 
     it("product form default unit matches locale", async () => {
