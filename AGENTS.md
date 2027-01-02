@@ -15,3 +15,14 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## Правила проекта
+
+- Отвечать по-русски и коротко.
+- Перед работой читать `HANDOFF.md`, после работы обновлять.
+- Перед миграцией Neon: сделать backup-ветку, подготовить SQL отдельным файлом, применять только по явному слову пользователя, после применения сравнить число строк.
+- Тесты запускать по одному на чистой `test.db`.
+- Прод проверять только в демо-компаниях.
+- Не коммитить `opencode.jsonc`, `.env*`, `test.db`, `dev.db`, `middleware.ts`.
+- Не показывать секреты. Остаток товара не может быть отрицательным.
+- Лендинг лежит в соседней папке `skladno-landing`.
