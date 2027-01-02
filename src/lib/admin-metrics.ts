@@ -1,5 +1,6 @@
 ﻿import { prisma } from "./db";
 import { platformAdminIds, tariffState, type TariffState } from "./billing";
+import { MONTHS_UZ, type Locale } from "./i18n";
 import { localParts } from "./time";
 
 // Границы месяцев для всех админских метрик — строго Asia/Tashkent.
@@ -78,16 +79,13 @@ export type ExpenseRow = {
 export const EXPENSE_CATEGORIES = ["hosting", "database", "domain", "ads", "other"] as const;
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
 
-export const EXPENSE_CATEGORY_LABELS: Record<ExpenseCategory, string> = {
-  hosting: "Хостинг",
-  database: "База данных",
-  domain: "Домен",
-  ads: "Реклама",
-  other: "Прочее",
+export const EXPENSE_CATEGORY_LABELS: Record<Locale, Record<ExpenseCategory, string>> = {
+  ru: { hosting: "Хостинг", database: "База данных", domain: "Домен", ads: "Реклама", other: "Прочее" },
+  uz: { hosting: "Xosting", database: "Ma’lumotlar bazasi", domain: "Domen", ads: "Reklama", other: "Boshqa" },
 };
 
-export function expenseCategoryLabel(category: string): string {
-  return EXPENSE_CATEGORY_LABELS[category as ExpenseCategory] ?? category;
+export function expenseCategoryLabel(category: string, locale: Locale = "ru"): string {
+  return EXPENSE_CATEGORY_LABELS[locale][category as ExpenseCategory] ?? category;
 }
 
 function monthKeyFromDate(date: Date, timeZone = ADMIN_TIMEZONE): string {
@@ -453,9 +451,12 @@ const MONTH_NAMES_RU = [
   "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь",
 ];
 
-export function formatMonthLabel(key: string): string {
+const MONTH_NAMES_UZ = MONTHS_UZ.map((name) => name.charAt(0).toUpperCase() + name.slice(1));
+
+export function formatMonthLabel(key: string, locale: Locale = "ru"): string {
   const [y, m] = key.split("-").map(Number);
-  return `${MONTH_NAMES_RU[(m - 1) % 12] ?? m} ${y}`;
+  const names = locale === "uz" ? MONTH_NAMES_UZ : MONTH_NAMES_RU;
+  return `${names[(m - 1) % 12] ?? m} ${y}`;
 }
 
 /** Дата для отображения в Asia/Tashkent (без зависимости от TZ процесса). */

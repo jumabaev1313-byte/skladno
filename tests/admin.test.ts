@@ -3,6 +3,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { SignJWT } from "jose";
 import { sessionKey } from "../src/lib/token";
 import { prisma } from "../src/lib/db";
@@ -14,6 +16,7 @@ import {
   revokePlanLinkAction,
 } from "../src/app/actions";
 import { AppShell } from "../src/components/app-shell";
+import { AdminNav } from "../src/components/admin-nav";
 import { dict } from "../src/lib/i18n";
 import {
   ADMIN_TIMEZONE,
@@ -488,5 +491,36 @@ describe("приватность и логирование админских д
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("/admin RU/UZ", () => {
+  it("все страницы и навигация переводятся на UZ без кириллицы в видимом тексте", async () => {
+    await signIn({ id: adminUid, companyId: platformCid, role: "owner", name: "platform-owner" });
+    cookieStore.set("ui_lang", "uz");
+    pathname.value = "/admin";
+
+    const nav = renderToStaticMarkup(createElement(AdminNav, { labels: dict.uz.admin }));
+    expect(nav).toContain("Umumiy ko‘rinish");
+    expect(nav).not.toMatch(/[А-Яа-яЁё]/);
+
+    for (const [name, render] of ADMIN_PAGES.slice(1)) {
+      const html = renderToStaticMarkup(await render() as any);
+      const visible = html
+        .replace(/<!--[\s\S]*?-->/g, "")
+        .replace(/<(script|style|template)\b[\s\S]*?<\/\1>/gi, "")
+        .replace(/<[^>]+>/g, " ")
+        .replaceAll("Админ-компания", "")
+        .replaceAll("Обычная компания", "");
+      expect(visible, `${name}: кириллица в UZ`).not.toMatch(/[А-Яа-яЁё]/);
+      expect(visible, `${name}: пустой рендер`).toBeTruthy();
+    }
+
+    const companies = renderToStaticMarkup(await AdminCompaniesPage({ searchParams: Promise.resolve({}) }) as any);
+    expect(companies).toMatch(/value="start"[^>]*>Start</);
+    expect(companies).toMatch(/value="business"[^>]*>Biznes</);
+    expect(companies).not.toContain('value="pro"');
+    expect(formatMonthLabel("2026-06", "uz")).toBe("Iyun 2026");
+    expect(dict.ru.admin.statRevenueCurrent).toBe("Выручка за текущий месяц");
   });
 });

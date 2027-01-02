@@ -2,6 +2,8 @@ import { requirePlatformAdmin } from "@/lib/admin-guard";
 import { formatMonthLabel, getAdminOverview } from "@/lib/admin-metrics";
 import { planLabel } from "@/lib/billing";
 import { fmtMoney } from "@/lib/format";
+import { dict, tpl } from "@/lib/i18n";
+import { getLocale } from "@/lib/locale";
 import { type SP } from "@/components/flash";
 import { Empty, PageHead, Stat } from "@/components/ui";
 
@@ -10,50 +12,49 @@ export const dynamic = "force-dynamic";
 export default async function AdminOverviewPage({ searchParams }: { searchParams: SP }) {
   await requirePlatformAdmin();
   void searchParams;
+  const locale = await getLocale();
+  const d = dict[locale].admin;
   const o = await getAdminOverview();
 
   return (
     <>
-      <PageHead
-        title="Админ-панель"
-        subtitle="Сводка по выручке и компаниям платформы. Границы месяцев — Asia/Tashkent. Аккаунт владельца платформы исключён."
-      />
+      <PageHead title={d.overviewTitle} subtitle={d.overviewSubtitle} />
 
       <div className="grid" style={{ marginBottom: 16 }}>
         <div className="four-col">
           <Stat
-            label="Выручка за текущий месяц"
-            value={fmtMoney(o.revenueCurrent)}
-            hint={`Предыдущий месяц: ${fmtMoney(o.revenuePrev)}`}
+            label={d.statRevenueCurrent}
+            value={fmtMoney(o.revenueCurrent, locale)}
+            hint={tpl(d.statPrevMonth, { value: fmtMoney(o.revenuePrev, locale) })}
             icon="chart"
           />
           <Stat
-            label="Продаж за текущий месяц"
+            label={d.statSalesCurrent}
             value={o.salesCurrent}
-            hint={`Предыдущий месяц: ${o.salesPrev}`}
+            hint={tpl(d.statPrevMonth, { value: o.salesPrev })}
             icon="tag"
           />
           <Stat
-            label="MRR (оценка)"
-            value={fmtMoney(o.mrr)}
-            hint="Сумма последних оплат активных тарифов, приведённая к 1 месяцу"
+            label={d.statMrr}
+            value={fmtMoney(o.mrr, locale)}
+            hint={d.statMrrHint}
             icon="calendar"
           />
           <Stat
-            label="Конверсия trial → оплаченный"
+            label={d.statConversion}
             value={`${o.conversionTrialToPaid}%`}
-            hint={`Новых регистраций за 30 дней: ${o.newRegistrations30d}`}
+            hint={tpl(d.statNewRegistrations30d, { value: o.newRegistrations30d })}
           />
         </div>
       </div>
 
       <div className="grid" style={{ marginBottom: 16 }}>
         <div className="four-col">
-          <Stat label="Всего компаний" value={o.companiesTotal} icon="building" />
-          <Stat label="На пробном тарифе" value={o.companiesTrial} />
-          <Stat label="Оплаченные активные" value={o.companiesPaidActive} tone="ok" />
-          <Stat label="Истекают в течение 7 дней" value={o.companiesExpiring7d} tone="warn" icon="clock" />
-          <Stat label="Срок истёк" value={o.companiesExpired} tone="warn" icon="alert" />
+          <Stat label={d.statCompaniesTotal} value={o.companiesTotal} icon="building" />
+          <Stat label={d.statCompaniesTrial} value={o.companiesTrial} />
+          <Stat label={d.statCompaniesPaidActive} value={o.companiesPaidActive} tone="ok" />
+          <Stat label={d.statCompaniesExpiring7d} value={o.companiesExpiring7d} tone="warn" icon="clock" />
+          <Stat label={d.statCompaniesExpired} value={o.companiesExpired} tone="warn" icon="alert" />
         </div>
       </div>
 
@@ -61,28 +62,28 @@ export default async function AdminOverviewPage({ searchParams }: { searchParams
         <section className="card">
           <div className="card-head">
             <div>
-              <h2>Продажи по тарифам за текущий месяц</h2>
-              <p>Количество оплат и сумма по тарифному плану.</p>
+              <h2>{d.salesByPlanTitle}</h2>
+              <p>{d.salesByPlanLead}</p>
             </div>
           </div>
           {o.salesByPlan.length === 0 ? (
-            <Empty title="Продаж за этот месяц пока нет" icon="tag" />
+            <Empty title={d.salesByPlanEmpty} icon="tag" />
           ) : (
             <div className="table-wrap cards-mobile">
               <table className="table-cards compact">
                 <thead>
                   <tr>
-                    <th>Тариф</th>
-                    <th className="right">Продаж</th>
-                    <th className="right">Сумма</th>
+                    <th>{d.colPlan}</th>
+                    <th className="right">{d.colSales}</th>
+                    <th className="right">{d.colAmount}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {o.salesByPlan.map((r) => (
                     <tr key={r.plan}>
-                      <td data-label="Тариф">{planLabel(r.plan, "ru")}</td>
-                      <td data-label="Продаж" className="right num">{r.count}</td>
-                      <td data-label="Сумма" className="right num">{fmtMoney(r.revenue)}</td>
+                      <td data-label={d.colPlan}>{planLabel(r.plan, locale)}</td>
+                      <td data-label={d.colSales} className="right num">{r.count}</td>
+                      <td data-label={d.colAmount} className="right num">{fmtMoney(r.revenue, locale)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -94,25 +95,25 @@ export default async function AdminOverviewPage({ searchParams }: { searchParams
         <section className="card">
           <div className="card-head">
             <div>
-              <h2>Выручка по месяцам (12 месяцев)</h2>
-              <p>Учтены подтверждённые платежи по тарифам без аккаунта платформы.</p>
+              <h2>{d.revenueByMonthTitle}</h2>
+              <p>{d.revenueByMonthLead}</p>
             </div>
           </div>
           <div className="table-wrap cards-mobile">
             <table className="table-cards compact">
               <thead>
                 <tr>
-                  <th>Месяц</th>
-                  <th className="right">Продаж</th>
-                  <th className="right">Выручка</th>
+                  <th>{d.colMonth}</th>
+                  <th className="right">{d.colSales}</th>
+                  <th className="right">{d.colRevenue}</th>
                 </tr>
               </thead>
               <tbody>
                 {o.revenueByMonth.map((r) => (
                   <tr key={r.month}>
-                    <td data-label="Месяц" className="nowrap">{formatMonthLabel(r.month)}</td>
-                    <td data-label="Продаж" className="right num">{r.count}</td>
-                    <td data-label="Выручка" className="right num">{fmtMoney(r.revenue)}</td>
+                    <td data-label={d.colMonth} className="nowrap">{formatMonthLabel(r.month, locale)}</td>
+                    <td data-label={d.colSales} className="right num">{r.count}</td>
+                    <td data-label={d.colRevenue} className="right num">{fmtMoney(r.revenue, locale)}</td>
                   </tr>
                 ))}
               </tbody>

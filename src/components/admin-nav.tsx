@@ -2,19 +2,19 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import type { Dict } from "@/lib/i18n";
 
-const ITEMS = [
-  { href: "/admin", label: "Обзор", exact: true },
-  { href: "/admin/companies", label: "Компании" },
-  { href: "/admin/links", label: "Ссылки активации" },
-  { href: "/admin/finance", label: "Финансы" },
-];
-
-export function AdminNav() {
+export function AdminNav({ labels }: { labels: Dict["admin"] }) {
   const pathname = usePathname();
+  const items = [
+    { href: "/admin", label: labels.navOverview, exact: true },
+    { href: "/admin/companies", label: labels.navCompanies },
+    { href: "/admin/links", label: labels.navLinks },
+    { href: "/admin/finance", label: labels.navFinance },
+  ];
   return (
-    <div className="tabs" style={{ marginBottom: 16 }} role="navigation" aria-label="Разделы админ-панели">
-      {ITEMS.map((item) => {
+    <div className="tabs" style={{ marginBottom: 16 }} role="navigation" aria-label={labels.navAria}>
+      {items.map((item) => {
         const active = item.exact ? pathname === item.href : pathname.startsWith(item.href);
         return (
           <Link

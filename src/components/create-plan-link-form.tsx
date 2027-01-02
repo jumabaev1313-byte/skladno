@@ -26,6 +26,7 @@ export function CreatePlanLinkForm({
     copy: string;
     copied: string;
     lifetime: string;
+    planNames: Record<string, string>;
   };
 }) {
   const [state, formAction, pending] = useActionState(createPlanLinkAction, initial);
@@ -55,7 +56,7 @@ export function CreatePlanLinkForm({
             <label>{labels.plan}</label>
             <select className="select" name="plan" defaultValue={plans[0] ?? "start"} required>
               {plans.map((p) => (
-                <option key={p} value={p}>{p === "start" ? "Start" : p === "business" ? "Business" : p}</option>
+                <option key={p} value={p}>{labels.planNames[p] ?? p}</option>
               ))}
             </select>
           </div>

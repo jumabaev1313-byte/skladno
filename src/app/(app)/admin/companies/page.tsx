@@ -3,89 +3,92 @@ import { requirePlatformAdmin } from "@/lib/admin-guard";
 import { formatAdminDateTime, formatExpenseDate, getAdminCompanies } from "@/lib/admin-metrics";
 import { methodLabel, PAYMENT_METHODS, planLabel, PLANS, type TariffState } from "@/lib/billing";
 import { extendCompanyPlanAction } from "@/app/actions";
+import { dict } from "@/lib/i18n";
+import { getLocale } from "@/lib/locale";
 import { type SP } from "@/components/flash";
 import { Badge, Empty, PageHead } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
 
-function statusInfo(s: TariffState): { label: string; tone: "success" | "warn" | "danger" } {
-  if (s === "expired") return { label: "Срок истёк", tone: "danger" };
-  if (s === "expiring") return { label: "Истекает в течение 7 дней", tone: "warn" };
-  return { label: "Активен", tone: "success" };
-}
+const SELECT_PLANS = PLANS.filter((p) => p !== "pro");
 
 export default async function AdminCompaniesPage({ searchParams }: { searchParams: SP }) {
   await requirePlatformAdmin();
+  const locale = await getLocale();
+  const d = dict[locale].admin;
   const sp = await searchParams;
   const rows = await getAdminCompanies();
   const requested = typeof sp.company === "string" ? sp.company : "";
   const selectedCompanyId = rows.find((r) => r.id === requested)?.id ?? rows[0]?.id ?? "";
 
+  const statusInfo = (s: TariffState): { label: string; tone: "success" | "warn" | "danger" } => {
+    if (s === "expired") return { label: d.statusExpired, tone: "danger" };
+    if (s === "expiring") return { label: d.statusExpiring, tone: "warn" };
+    return { label: d.statusActive, tone: "success" };
+  };
+
   return (
     <>
-      <PageHead
-        title="Компании"
-        subtitle="Биллинг-сводка по компаниям. Состав товаров, движений, клиентов и заказов здесь не отображается."
-      />
+      <PageHead title={d.companiesTitle} subtitle={d.companiesSubtitle} />
 
       <section className="card" style={{ marginBottom: 16 }}>
         <div className="card-head">
           <div>
-            <h2>Продлить тариф вручную</h2>
-            <p>Добавляет запись в журнал оплат и продлевает срок. Повторная отправка с тем же ключом не создаёт дубликат.</p>
+            <h2>{d.extendTitle}</h2>
+            <p>{d.extendLead}</p>
           </div>
         </div>
         <div className="card-body">
           {rows.length === 0 ? (
-            <Empty title="Компаний пока нет" icon="building" />
+            <Empty title={d.companiesEmpty} icon="building" />
           ) : (
             <form action={extendCompanyPlanAction} className="form" id="extend">
               <input type="hidden" name="operationId" value={randomUUID()} />
               <input type="hidden" name="back" value={`/admin/companies?company=${encodeURIComponent(selectedCompanyId)}`} />
               <div className="field">
-                <label htmlFor="companyId">Компания</label>
+                <label htmlFor="companyId">{d.companyLabel}</label>
                 <select className="select" id="companyId" name="companyId" defaultValue={selectedCompanyId} required>
                   {rows.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.name} — {planLabel(c.plan, "ru")} — {c.paidUntil ? formatExpenseDate(c.paidUntil) : "Без ограничений"}
+                      {c.name} — {planLabel(c.plan, locale)} — {c.paidUntil ? formatExpenseDate(c.paidUntil) : d.noLimit}
                     </option>
                   ))}
                 </select>
               </div>
               <div className="form-row">
                 <div className="field">
-                  <label htmlFor="plan">Тариф</label>
+                  <label htmlFor="plan">{d.planLabel}</label>
                   <select className="select" id="plan" name="plan" defaultValue="business" required>
-                    {PLANS.map((p) => (
-                      <option key={p} value={p}>{planLabel(p, "ru")}</option>
+                    {SELECT_PLANS.map((p) => (
+                      <option key={p} value={p}>{planLabel(p, locale)}</option>
                     ))}
                   </select>
                 </div>
                 <div className="field">
-                  <label htmlFor="months">Срок, месяцев</label>
+                  <label htmlFor="months">{d.monthsLabel}</label>
                   <input className="input" id="months" name="months" type="number" min={1} max={120} step={1} defaultValue={1} required />
                 </div>
               </div>
               <div className="form-row">
                 <div className="field">
-                  <label htmlFor="amount">Сумма, сум</label>
+                  <label htmlFor="amount">{d.amountLabel}</label>
                   <input className="input" id="amount" name="amount" type="text" inputMode="numeric" placeholder="150000" required />
                 </div>
                 <div className="field">
-                  <label htmlFor="method">Способ оплаты</label>
+                  <label htmlFor="method">{d.methodLabel}</label>
                   <select className="select" id="method" name="method" defaultValue="transfer" required>
                     {PAYMENT_METHODS.map((m) => (
-                      <option key={m} value={m}>{methodLabel(m, "ru")}</option>
+                      <option key={m} value={m}>{methodLabel(m, locale)}</option>
                     ))}
                   </select>
                 </div>
               </div>
               <div className="field">
-                <label htmlFor="note">Примечание (необязательно)</label>
+                <label htmlFor="note">{d.noteLabel}</label>
                 <input className="input" id="note" name="note" type="text" maxLength={500} />
               </div>
               <div>
-                <button className="btn btn-primary" type="submit">Продлить вручную</button>
+                <button className="btn btn-primary" type="submit">{d.extendSubmit}</button>
               </div>
             </form>
           )}
@@ -95,24 +98,24 @@ export default async function AdminCompaniesPage({ searchParams }: { searchParam
       <section className="card">
         <div className="card-head">
           <div>
-            <h2>Список компаний</h2>
-            <p>Движения — только количество за последние 30 дней, без деталей. Дата регистрации доступна для компаний, активированных по ссылке (в схеме нет даты создания компании).</p>
+            <h2>{d.companiesListTitle}</h2>
+            <p>{d.companiesListLead}</p>
           </div>
         </div>
         {rows.length === 0 ? (
-          <Empty title="Компаний пока нет" icon="building" />
+          <Empty title={d.companiesEmpty} icon="building" />
         ) : (
           <div className="table-wrap cards-mobile">
             <table className="table-cards compact">
               <thead>
                 <tr>
-                  <th>Название</th>
-                  <th>Тариф</th>
-                  <th>Оплачено до</th>
-                  <th>Статус</th>
-                  <th>Регистрация</th>
-                  <th className="right">Движений за 30 дней</th>
-                  <th>Действие</th>
+                  <th>{d.thName}</th>
+                  <th>{d.colPlan}</th>
+                  <th>{d.thPaidUntil}</th>
+                  <th>{d.thStatus}</th>
+                  <th>{d.thRegistered}</th>
+                  <th className="right">{d.thMovements30d}</th>
+                  <th>{d.thAction}</th>
                 </tr>
               </thead>
               <tbody>
@@ -120,19 +123,19 @@ export default async function AdminCompaniesPage({ searchParams }: { searchParam
                   const st = statusInfo(c.status);
                   return (
                     <tr key={c.id}>
-                      <td data-label="Название">{c.name}</td>
-                      <td data-label="Тариф">{planLabel(c.plan, "ru")}</td>
-                      <td data-label="Оплачено до" className="nowrap">
-                        {c.paidUntil ? formatExpenseDate(c.paidUntil) : "Без ограничений"}
+                      <td data-label={d.thName}>{c.name}</td>
+                      <td data-label={d.colPlan}>{planLabel(c.plan, locale)}</td>
+                      <td data-label={d.thPaidUntil} className="nowrap">
+                        {c.paidUntil ? formatExpenseDate(c.paidUntil) : d.noLimit}
                       </td>
-                      <td data-label="Статус"><Badge tone={st.tone}>{st.label}</Badge></td>
-                      <td data-label="Регистрация" className="nowrap">
+                      <td data-label={d.thStatus}><Badge tone={st.tone}>{st.label}</Badge></td>
+                      <td data-label={d.thRegistered} className="nowrap">
                         {c.registeredAt ? formatAdminDateTime(c.registeredAt) : "—"}
                       </td>
-                      <td data-label="Движений за 30 дней" className="right num">{c.movements30d}</td>
-                      <td data-label="Действие">
+                      <td data-label={d.thMovements30d} className="right num">{c.movements30d}</td>
+                      <td data-label={d.thAction}>
                         <a className="btn btn-sm" href={`?company=${encodeURIComponent(c.id)}#extend`}>
-                          Продлить вручную
+                          {d.extendSubmit}
                         </a>
                       </td>
                     </tr>

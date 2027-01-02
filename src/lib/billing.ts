@@ -329,8 +329,8 @@ export async function listCompaniesForBillingAdmin(
 }
 
 const PLAN_LABELS: Record<Locale, Record<PlanId, string>> = {
-  ru: { trial: "Пробный", start: "Start", business: "Business", pro: "Pro" },
-  uz: { trial: "Sinov", start: "Start", business: "Business", pro: "Pro" },
+  ru: { trial: "Пробный", start: "Старт", business: "Бизнес", pro: "Pro" },
+  uz: { trial: "Sinov", start: "Start", business: "Biznes", pro: "Pro" },
 };
 
 const METHOD_LABELS: Record<Locale, Record<PaymentMethod, string>> = {
